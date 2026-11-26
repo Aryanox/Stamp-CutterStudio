@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Stamp Cutter Studio - Interactive Editor</title>
+    <link
+      rel="preload"
+      href="/fonts/plus-jakarta-sans-var.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/instrument-serif-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <script>
+      /* paint in the saved theme straight away so the page never flashes dark */
+      try {
+        if (JSON.parse(localStorage.getItem("stamp-cutter-studio:theme:v1")) === "paper") {
+          document.documentElement.dataset.theme = "paper";
+        }
+      } catch (error) {
+        /* storage can be blocked; the dark default is fine */
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

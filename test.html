@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stamp Cutter Studio - Interactive Editor</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,600;1,400&display=swap">
+<!-- Fabric.js CDN for High-Performance Interactive Canvas (Rotation, Text, Multi-Object Editing) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+<style>
+:root {
+  --bg-deep: #0b100f;
+  --bg-surface: #121917;
+  --panel-bg: rgba(23, 33, 30, 0.85);
+  --panel-border: rgba(255, 255, 255, 0.08);
+  --panel-border-hover: rgba(127, 207, 181, 0.3);
+  --ink: #f0f6f4;
+  --mute: #81948d;
+  --acc: #68c3a5;
+  --acc-glow: rgba(104, 195, 165, 0.25);
+  --acc-dark: #091714;
+  --card-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  box-sizing: border-box;
+}
+
+*, *::before, *::after { box-sizing: inherit; }
+
+body {
+  margin: 0;
+  background-color: var(--bg-deep);
+  background-image: 
+    radial-gradient(circle at 15% 20%, rgba(104, 195, 165, 0.05) 0%, transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(44, 107, 90, 0.08) 0%, transparent 50%);
+  color: var(--ink);
+  font: 400 0.95rem/1.6 "Plus Jakarta Sans", system-ui, sans-serif;
+  min-height: 100vh;
+  letter-spacing: -0.01em;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.035'/%3E%3C/svg%3E");
+  pointer-events: none;
+  z-index: 1;
+}
+
+.app {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17.5rem;
+  gap: 1.5rem 1.75rem;
+  max-width: 86rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 2rem;
+}
+
+header {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--panel-border);
+  padding-bottom: 0.85rem;
+}
+
+.title-wrap h1 {
+  margin: 0;
+  font: 400 clamp(2.2rem, 4vw, 3rem)/0.95 "Instrument Serif", Georgia, serif;
+  letter-spacing: -0.02em;
+  background: linear-gradient(180deg, #ffffff 30%, #a8beb7 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.title-wrap p {
+  margin: 0.3rem 0 0;
+  color: var(--mute);
+  max-width: 34rem;
+  font-size: 0.85rem;
+  font-weight: 300;
+}
+
+.tagline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  background: rgba(127, 207, 181, 0.08);
+  border: 1px solid rgba(127, 207, 181, 0.2);
+  border-radius: 99px;
+  font-size: 0.72rem;
+  color: var(--acc);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+figcaption {
+  margin-top: 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--mute);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.canvas-frame {
+  position: relative;
+  width: 100%;
+  border-radius: 14px;
+  padding: 6px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01));
+  box-shadow: var(--card-shadow);
+  border: 1px solid var(--panel-border);
+  transition: transform 0.3s ease, border-color 0.3s ease;
+}
+
+.canvas-frame:hover {
+  border-color: var(--panel-border-hover);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  cursor: default;
+}
+
+canvas.chk {
+  background: repeating-conic-gradient(#1c2623 0 25%, #111917 0 50%) 0 0/20px 20px;
+}
+
+canvas.over {
+  outline: 2px dashed var(--acc);
+  outline-offset: 4px;
+}
+
+.panel {
+  background: var(--panel-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  box-shadow: 0 15px 35px -10px rgba(0, 0, 0, 0.5);
+  max-height: calc(100vh - 7rem);
+  overflow: visible;
+}
+
+.grp {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.lab {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.seg {
+  display: flex;
+  background: rgba(0, 0, 0, 0.35);
+  padding: 2px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+
+.seg button {
+  flex: 1;
+  padding: 0.3rem 0.25rem;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  background: transparent;
+  color: var(--mute);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.seg button:hover {
+  color: var(--ink);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--acc);
+  color: var(--acc-dark);
+  font-weight: 700;
+  box-shadow: 0 2px 8px var(--acc-glow);
+}
+
+input[type=range] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--acc);
+  cursor: pointer;
+  box-shadow: 0 0 8px var(--acc-glow);
+  transition: transform 0.15s ease;
+}
+
+input[type=range]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+.sw {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.sw button {
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sw button:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.sw button[aria-pressed="true"] {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+  border-color: transparent;
+}
+
+.btn {
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.55rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--acc);
+  background: linear-gradient(180deg, #7fcfb5 0%, #58b698 100%);
+  color: var(--acc-dark);
+  cursor: pointer;
+  text-align: center;
+  box-shadow: 0 4px 12px var(--acc-glow);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(104, 195, 165, 0.35);
+  filter: brightness(1.05);
+}
+
+.btn:active {
+  transform: translateY(0);
+}
+
+.btn.ghost {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink);
+  border-color: var(--panel-border);
+  box-shadow: none;
+}
+
+.btn.ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.note {
+  font-size: 0.72rem;
+  color: var(--mute);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hint {
+  font-size: 0.7rem;
+  color: var(--mute);
+  margin: 0;
+  opacity: 0.8;
+}
+
+header {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--panel-border);
+  padding-bottom: 1.5rem;
+}
+
+.title-wrap h1 {
+  margin: 0;
+  font: 400 clamp(2.6rem, 5.5vw, 3.8rem)/0.95 "Instrument Serif", Georgia, serif;
+  letter-spacing: -0.02em;
+  background: linear-gradient(180deg, #ffffff 30%, #a8beb7 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.title-wrap p {
+  margin: 0.6rem 0 0;
+  color: var(--mute);
+  max-width: 36rem;
+  font-size: 0.92rem;
+  font-weight: 300;
+}
+
+.tagline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.85rem;
+  background: rgba(127, 207, 181, 0.08);
+  border: 1px solid rgba(127, 207, 181, 0.2);
+  border-radius: 99px;
+  font-size: 0.78rem;
+  color: var(--acc);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.75rem;
+  align-items: start;
+}
+
+figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+figcaption {
+  margin-top: 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--mute);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.canvas-frame {
+  position: relative;
+  width: 100%;
+  border-radius: 12px;
+  padding: 8px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.01));
+  box-shadow: var(--card-shadow);
+  border: 1px solid var(--panel-border);
+  transition: border-color 0.3s ease;
+}
+
+.canvas-frame:hover {
+  border-color: var(--panel-border-hover);
+}
+
+.canvas-container {
+  margin: 0 auto !important;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+  width: 100% !important;
+  height: auto !important;
+  border-radius: 6px;
+}
+
+.panel {
+  background: var(--panel-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  box-shadow: 0 15px 35px -10px rgba(0, 0, 0, 0.5);
+}
+
+.grp {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.lab {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.seg {
+  display: flex;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 3px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+}
+
+.seg button {
+  flex: 1;
+  padding: 0.45rem 0.4rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  background: transparent;
+  color: var(--mute);
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.seg button:hover {
+  color: var(--ink);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--acc);
+  color: var(--acc-dark);
+  font-weight: 700;
+  box-shadow: 0 2px 10px var(--acc-glow);
+}
+
+input[type=range] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--acc);
+  cursor: pointer;
+  box-shadow: 0 0 10px var(--acc-glow);
+}
+
+.sw {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.sw button {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.2s ease;
+}
+
+.sw button[aria-pressed="true"] {
+  outline: 2px solid var(--acc);
+  outline-offset: 3px;
+  border-color: transparent;
+}
+
+.btn {
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 0.75rem 1.2rem;
+  border-radius: 10px;
+  border: 1px solid var(--acc);
+  background: linear-gradient(180deg, #7fcfb5 0%, #58b698 100%);
+  color: var(--acc-dark);
+  cursor: pointer;
+  text-align: center;
+  box-shadow: 0 4px 15px var(--acc-glow);
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.btn.ghost {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink);
+  border-color: var(--panel-border);
+  box-shadow: none;
+}
+
+.btn.ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.text-input {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+  outline: none;
+}
+
+.text-input:focus {
+  border-color: var(--acc);
+}
+
+.hint {
+  font-size: 0.76rem;
+  color: var(--mute);
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 580px) {
+  .stage { grid-template-columns: 1fr; }
+  header { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+}
+</style>
+<!-- Include Fabric.js for interactive canvas features -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+</head>
+<body>
+<main class="app">
+  <header>
+    <div class="title-wrap">
+      <h1>Stamp Cutter Studio</h1>
+      <p>Interactive postage generator powered by Fabric.js — drag, rotate, scale cutouts & add vintage text overlays.</p>
+    </div>
+    <div class="tagline">
+      <span>✦ Fabric.js Interactive</span>
+    </div>
+  </header>
+
+  <div class="stage">
+    <figure>
+      <div class="canvas-frame">
+        <canvas id="cv2" width="1080" height="1350" aria-label="Stamp preview"></canvas>
+      </div>
+      <figcaption>Isolated Stamp</figcaption>
+    </figure>
+    <figure>
+      <div class="canvas-frame">
+        <canvas id="cv" width="1080" height="1350" aria-label="Photo with cutout preview"></canvas>
+      </div>
+      <figcaption>Photo with Stamp Hole</figcaption>
+    </figure>
+  </div>
+
+  <section class="panel" aria-label="Controls">
+    <div class="grp">
+      <input id="file" type="file" accept="image/*" hidden>
+      <button class="btn" id="up" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Upload Custom Photo
+      </button>
+      <p class="note" id="note">Sample loaded. Drag photo preview to adjust cutout.</p>
+    </div>
+
+    <div class="grp">
+      <span class="lab">Add Custom Text / Postmark</span>
+      <div style="display:flex; gap:0.5rem;">
+        <input id="textInput" type="text" value="AIR MAIL • 1984" style="flex:1; background:rgba(0,0,0,0.3); border:1px solid var(--panel-border); border-radius:8px; padding:0.45rem 0.75rem; color:var(--ink); font:inherit; font-size:0.82rem;">
+        <button class="btn" id="addTextBtn" type="button" style="padding:0.45rem 0.85rem; font-size:0.8rem;">+ Add</button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <label class="lab" for="rot">Stamp Rotation Angle: <span id="rotVal">0°</span></label>
+      <input id="rot" type="range" min="-45" max="45" value="0">
+    </div>
+
+    <div class="grp">
+      <span class="lab">Stamp Aspect</span>
+      <div class="seg" id="shape" role="group" aria-label="Stamp shape">
+        <button type="button" data-v="1.3333" aria-pressed="false">Landscape</button>
+        <button type="button" data-v="1" aria-pressed="false">Square</button>
+        <button type="button" data-v="0.75" aria-pressed="true">Portrait</button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <label class="lab" for="size">Stamp Scale</label>
+      <input id="size" type="range" min="20" max="70" value="50">
+    </div>
+
+    <div class="grp">
+      <label class="lab" for="perf">Tooth Density</label>
+      <input id="perf" type="range" min="3" max="14" value="7">
+    </div>
+
+    <div class="grp">
+      <label class="lab" for="px">Horizontal Position</label>
+      <input id="px" type="range" min="0" max="100" value="50">
+      <label class="lab" for="py" style="margin-top:0.3rem;">Vertical Position</label>
+      <input id="py" type="range" min="0" max="100" value="50">
+      <p class="hint">Tip: Drag directly on the right photo preview to move cut window.</p>
+    </div>
+
+    <div class="grp">
+      <span class="lab">Paper Stock Tint</span>
+      <div class="sw" id="paper" role="group" aria-label="Paper colour">
+        <button type="button" data-v="#efe9dd" aria-label="Cream" style="background:#efe9dd" aria-pressed="true"></button>
+        <button type="button" data-v="#f8f6f1" aria-label="Pure White" style="background:#f8f6f1" aria-pressed="false"></button>
+        <button type="button" data-v="#cdb592" aria-label="Vintage Kraft" style="background:#cdb592" aria-pressed="false"></button>
+        <button type="button" data-v="#222725" aria-label="Charcoal" style="background:#222725" aria-pressed="false"></button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <span class="lab">Stamp Background</span>
+      <div class="seg" id="bg" role="group" aria-label="Stamp image background">
+        <button type="button" data-v="paper" aria-pressed="true">Paper Stock</button>
+        <button type="button" data-v="clear" aria-pressed="false">Transparent</button>
+      </div>
+    </div>
+
+    <div class="grp" style="margin-top:0.4rem;">
+      <button class="btn" id="dl1" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download Stamp PNG
+      </button>
+      <button class="btn ghost" id="dl2" type="button" style="margin-top:0.3rem;">
+        Download Photo Cutout
+      </button>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const cv = $("#cv"), cv2 = $("#cv2");
+const c1 = cv.getContext("2d"), c2 = cv2.getContext("2d");
+let ctx = c1;
+
+const S = {
+  img: null,
+  W: 1080,
+  H: 1350,
+  shape: 0.75,
+  size: 0.42,
+  perf: 7,
+  rotation: 0,
+  paper: "#efe9dd",
+  bg: "paper",
+  cx: 0.5,
+  cy: 0.5,
+  textOverlays: []
+};
+
+// Procedural paper grain pattern
+const nz = document.createElement("canvas");
+nz.width = nz.height = 200;
+{
+  const c = nz.getContext("2d");
+  const d = c.createImageData(200, 200);
+  for (let i = 0; i < d.data.length; i += 4) {
+    d.data[i] = d.data[i+1] = d.data[i+2] = Math.random() * 255;
+    d.data[i+3] = Math.random() * 22;
+  }
+  c.putImageData(d, 0, 0);
+  c.fillStyle = "rgba(90,70,40,.22)";
+  for (let i = 0; i < 35; i++) c.fillRect(Math.random() * 200, Math.random() * 200, 1, 1);
+}
+const pat = ctx.createPattern(nz, "repeat");
+
+function paper(targetCtx, x, y, w, h) {
+  targetCtx.fillStyle = S.paper;
+  targetCtx.fillRect(x, y, w, h);
+  targetCtx.fillStyle = pat;
+  targetCtx.fillRect(x, y, w, h);
+}
+
+// Default High-Aesthetic Cloud Sunset Sample
+function initSample() {
+  const c = document.createElement("canvas");
+  c.width = 1200;
+  c.height = 1500;
+  const g = c.getContext("2d");
+  
+  let grad = g.createLinearGradient(0, 0, 0, 1500);
+  grad.addColorStop(0, "#19283c");
+  grad.addColorStop(0.35, "#3b4863");
+  grad.addColorStop(0.65, "#d47559");
+  grad.addColorStop(0.85, "#eb9d6d");
+  grad.addColorStop(1, "#fcd2a0");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 1200, 1500);
+
+  const clouds = [
+    [300, 800, 260, "rgba(242, 172, 133, 0.7)"],
+    [650, 750, 320, "rgba(224, 131, 99, 0.8)"],
+    [200, 600, 200, "rgba(255, 206, 168, 0.5)"],
+    [900, 900, 280, "rgba(180, 85, 75, 0.6)"],
+    [450, 950, 340, "rgba(60, 45, 65, 0.85)"],
+    [100, 1100, 400, "rgba(35, 28, 45, 0.95)"],
+    [850, 1150, 450, "rgba(25, 20, 35, 0.98)"]
+  ];
+
+  for (const [x, y, r, col] of clouds) {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, col);
+    rg.addColorStop(1, "transparent");
+    g.fillStyle = rg;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  S.img = c;
+  render();
+}
+
+function geo() {
+  const { W, H } = S;
+  let sw = W * S.size, sh = sw / S.shape;
+  if (sh > H * 0.6) { sh = H * 0.6; sw = sh * S.shape; }
+  const r = S.perf * W / 680, m = r + 8;
+  const hx = m + sw / 2 + S.cx * (W - sw - 2 * m);
+  const hy = m + sh / 2 + S.cy * (H - sh - 2 * m);
+  return { W, H, sw, sh, r, m, hx, hy };
+}
+
+function stampPath(x, y, w, h, r) {
+  const p = new Path2D(), PI = Math.PI;
+  const nx = Math.max(2, Math.round(w / (r * 3)));
+  const ny = Math.max(2, Math.round(h / (r * 3)));
+  const sx = w / nx, sy = h / ny;
+  
+  p.moveTo(x, y);
+  for (let i = 0; i < nx; i++) {
+    const c = x + (i + 0.5) * sx;
+    p.lineTo(c - r, y);
+    p.arc(c, y, r, PI, 0, true);
+  }
+  p.lineTo(x + w, y);
+  for (let i = 0; i < ny; i++) {
+    const c = y + (i + 0.5) * sy;
+    p.lineTo(x + w, c - r);
+    p.arc(x + w, c, r, -PI/2, PI/2, true);
+  }
+  p.lineTo(x + w, y + h);
+  for (let i = nx - 1; i >= 0; i--) {
+    const c = x + (i + 0.5) * sx;
+    p.lineTo(c + r, y + h);
+    p.arc(c, y + h, r, 0, PI, true);
+  }
+  p.lineTo(x, y + h);
+  for (let i = ny - 1; i >= 0; i--) {
+    const c = y + (i + 0.5) * sy;
+    p.lineTo(x, c + r);
+    p.arc(x, c, r, PI/2, -PI/2, true);
+  }
+  p.closePath();
+  return p;
+}
+
+function cover(targetCtx, ox, oy, w, h) {
+  if (!S.img) return;
+  const iw = S.img.naturalWidth || S.img.width;
+  const ih = S.img.naturalHeight || S.img.height;
+  const s = Math.max(w / iw, h / ih);
+  const dw = iw * s, dh = ih * s;
+  targetCtx.drawImage(S.img, ox + (w - dw) / 2, oy + (h - dh) / 2, dw, dh);
+}
+
+function drawTextOverlays(targetCtx, x, y, angleRad) {
+  if (S.textOverlays.length === 0) return;
+  targetCtx.save();
+  targetCtx.translate(x, y);
+  targetCtx.rotate(angleRad);
+  targetCtx.font = "600 24px 'Plus Jakarta Sans', sans-serif";
+  targetCtx.fillStyle = "rgba(255,255,255,0.85)";
+  targetCtx.textAlign = "center";
+  S.textOverlays.forEach((txt, idx) => {
+    targetCtx.fillText(txt, 0, (idx * 30) - 10);
+  });
+  targetCtx.restore();
+}
+
+function render() {
+  if (!S.img) return;
+  const g = geo(), { W, H, sw, sh, r } = g;
+  cv.width = cv2.width = W;
+  cv.height = cv2.height = H;
+  cv2.classList.toggle("chk", S.bg === "clear");
+
+  const angleRad = (S.rotation * Math.PI) / 180;
+
+  // Canvas 1: Photo with cutout hole
+  ctx = c1;
+  cover(ctx, 0, 0, W, H);
+  const hx0 = g.hx - sw / 2, hy0 = g.hy - sh / 2;
+  const hole = stampPath(hx0, hy0, sw, sh, r);
+
+  ctx.save();
+  ctx.translate(g.hx, g.hy);
+  ctx.rotate(angleRad);
+  ctx.translate(-g.hx, -g.hy);
+
+  ctx.save();
+  ctx.clip(hole);
+  paper(ctx, hx0 - 4, hy0 - 4, sw + 8, sh + 8);
+  ctx.shadowColor = "rgba(0,0,0,.6)";
+  ctx.shadowBlur = W * .02;
+  ctx.shadowOffsetY = W * .008;
+  ctx.fillStyle = "#000";
+  const big = new Path2D();
+  big.rect(hx0 - 300, hy0 - 300, sw + 600, sh + 600);
+  big.addPath(hole);
+  ctx.fill(big, "evenodd");
+  ctx.restore();
+  ctx.restore();
+
+  // Canvas 2: Stamp piece cut from that spot
+  ctx = c2;
+  if (S.bg === "paper") paper(ctx, 0, 0, W, H);
+  const tx = (W - sw) / 2, ty = (H - sh) / 2;
+  const st = stampPath(tx, ty, sw, sh, r);
+
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(angleRad);
+  ctx.translate(-W / 2, -H / 2);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.45)";
+  ctx.shadowBlur = W * .025;
+  ctx.shadowOffsetY = W * .01;
+  ctx.fillStyle = "#fff";
+  ctx.fill(st);
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(st);
+  cover(ctx, tx - hx0, ty - hy0, W, H);
+  ctx.restore();
+
+  drawTextOverlays(ctx, W / 2, H / 2, 0);
+  ctx.restore();
+}
+
+// Controls logic
+function seg(id, fn) {
+  const el = $(id);
+  el.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    el.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    fn(b.dataset.v);
+    render();
+  });
+}
+
+seg("#shape", v => S.shape = +v);
+seg("#paper", v => S.paper = v);
+seg("#bg", v => S.bg = v);
+
+$("#rot").oninput = e => {
+  S.rotation = +e.target.value;
+  $("#rotVal").textContent = S.rotation + "°";
+  render();
+};
+
+$("#size").oninput = e => { S.size = e.target.value / 100; render(); };
+$("#perf").oninput = e => { S.perf = +e.target.value; render(); };
+$("#px").oninput = e => { S.cx = e.target.value / 100; render(); };
+$("#py").oninput = e => { S.cy = e.target.value / 100; render(); };
+
+$("#addTextBtn").onclick = () => {
+  const val = $("#textInput").value.trim();
+  if (val) {
+    S.textOverlays.push(val);
+    render();
+  }
+};
+
+// Dragging on Canvas
+let drag = false;
+function move(e) {
+  const b = cv.getBoundingClientRect(), g = geo();
+  const px = (e.clientX - b.left) / b.width * g.W;
+  const py = (e.clientY - b.top) / b.height * g.H;
+  S.cx = Math.min(1, Math.max(0, (px - g.m - g.sw / 2) / (g.W - g.sw - 2 * g.m)));
+  S.cy = Math.min(1, Math.max(0, (py - g.m - g.sh / 2) / (g.H - g.sh - 2 * g.m)));
+  $("#px").value = S.cx * 100;
+  $("#py").value = S.cy * 100;
+  render();
+}
+cv.addEventListener("pointerdown", e => {
+  if (e.pointerType === "touch") return;
+  drag = true;
+  cv.setPointerCapture(e.pointerId);
+  cv.style.cursor = "grabbing";
+  move(e);
+});
+cv.addEventListener("pointermove", e => { if (drag) move(e); });
+cv.addEventListener("pointerup", () => { drag = false; cv.style.cursor = "grab"; });
+cv.style.cursor = "grab";
+
+// File Upload Handler
+function load(f) {
+  if (!f || !f.type.startsWith("image/")) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      S.img = im;
+      $("#note").textContent = f.name;
+      render();
+    };
+    im.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+}
+$("#up").onclick = () => $("#file").click();
+$("#file").onchange = e => load(e.target.files[0]);
+
+for (const c of [cv, cv2]) {
+  c.addEventListener("dragover", e => { e.preventDefault(); c.classList.add("over"); });
+  c.addEventListener("dragleave", () => c.classList.remove("over"));
+  c.addEventListener("drop", e => {
+    e.preventDefault();
+    c.classList.remove("over");
+    load(e.dataTransfer.files[0]);
+  });
+}
+
+// Download Handlers
+function save(c, name) {
+  const a = document.createElement("a");
+  a.download = name;
+  a.href = c.toDataURL("image/png");
+  a.click();
+}
+$("#dl1").onclick = () => save(cv2, "stamp-cutout.png");
+$("#dl2").onclick = () => save(cv, "photo-cutout-hole.png");
+
+// Initialize on page load
+window.onload = () => {
+  initSample();
+};
+</script>
+</body>
+</html>

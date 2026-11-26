@@ -1,0 +1,623 @@
+export const CANVAS_W = 1080;
+export const CANVAS_H = 1350;
+
+export const DEFAULT_FRAME = { zoom: 1, rotate: 0, flipX: false };
+
+export const DEFAULT_STATE = {
+  shape: 0.75,
+  size: 0.42,
+  perf: 7,
+  rotation: 0,
+  paper: "#efe9dd",
+  bg: "paper",
+  cx: 0.5,
+  cy: 0.5,
+  frame: { ...DEFAULT_FRAME },
+  postmarks: [],
+};
+
+export const POSTMARK_DEFAULTS = {
+  top: "AEROGRAMME",
+  bottom: "AIR MAIL",
+  line1: "NEW YORK, NY",
+  line2: "12 AUG 1984",
+  color: "#1f2933",
+  opacity: 0.62,
+  scale: 1,
+  bars: false,
+  rotation: -12,
+  x: 0.68,
+  y: 0.32,
+};
+
+/* ---------------------------------------------------------------- paper ---- */
+
+let noiseTile = null;
+
+function getNoiseTile() {
+  if (noiseTile) return noiseTile;
+
+  const nz = document.createElement("canvas");
+  nz.width = nz.height = 200;
+  const c = nz.getContext("2d");
+  const d = c.createImageData(200, 200);
+  for (let i = 0; i < d.data.length; i += 4) {
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() * 255;
+    d.data[i + 3] = Math.random() * 22;
+  }
+  c.putImageData(d, 0, 0);
+  c.fillStyle = "rgba(90,70,40,.22)";
+  for (let i = 0; i < 35; i++) c.fillRect(Math.random() * 200, Math.random() * 200, 1, 1);
+
+  noiseTile = nz;
+  return nz;
+}
+
+const patternCache = new WeakMap();
+
+function paperPattern(ctx) {
+  let pat = patternCache.get(ctx);
+  if (!pat) {
+    pat = ctx.createPattern(getNoiseTile(), "repeat");
+    patternCache.set(ctx, pat);
+  }
+  return pat;
+}
+
+function paintPaper(ctx, color, x, y, w, h) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = paperPattern(ctx);
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+/* ---------------------------------------------------------------- sample --- */
+
+export function createSampleImage() {
+  const c = document.createElement("canvas");
+  c.width = 1200;
+  c.height = 1500;
+  const g = c.getContext("2d");
+
+  const grad = g.createLinearGradient(0, 0, 0, 1500);
+  grad.addColorStop(0, "#19283c");
+  grad.addColorStop(0.35, "#3b4863");
+  grad.addColorStop(0.65, "#d47559");
+  grad.addColorStop(0.85, "#eb9d6d");
+  grad.addColorStop(1, "#fcd2a0");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 1200, 1500);
+
+  const clouds = [
+    [300, 800, 260, "rgba(242, 172, 133, 0.7)"],
+    [650, 750, 320, "rgba(224, 131, 99, 0.8)"],
+    [200, 600, 200, "rgba(255, 206, 168, 0.5)"],
+    [900, 900, 280, "rgba(180, 85, 75, 0.6)"],
+    [450, 950, 340, "rgba(60, 45, 65, 0.85)"],
+    [100, 1100, 400, "rgba(35, 28, 45, 0.95)"],
+    [850, 1150, 450, "rgba(25, 20, 35, 0.98)"],
+  ];
+
+  for (const [x, y, r, col] of clouds) {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, col);
+    rg.addColorStop(1, "transparent");
+    g.fillStyle = rg;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  return c;
+}
+
+/* -------------------------------------------------------------- geometry --- */
+
+export function geometry(state, W = CANVAS_W, H = CANVAS_H) {
+  let sw = W * state.size;
+  let sh = sw / state.shape;
+  if (sh > H * 0.6) {
+    sh = H * 0.6;
+    sw = sh * state.shape;
+  }
+  const r = (state.perf * W) / 680;
+  const m = r + 8;
+  const hx = m + sw / 2 + state.cx * (W - sw - 2 * m);
+  const hy = m + sh / 2 + state.cy * (H - sh - 2 * m);
+  return { W, H, sw, sh, r, m, hx, hy };
+}
+
+export const clampUnit = (v) => Math.min(1, Math.max(0, v));
+
+export function clampCenter(state, px, py) {
+  const g = geometry(state);
+  return {
+    cx: clampUnit((px - g.m - g.sw / 2) / (g.W - g.sw - 2 * g.m)),
+    cy: clampUnit((py - g.m - g.sh / 2) / (g.H - g.sh - 2 * g.m)),
+  };
+}
+
+/* ------------------------------------------------------------------- path -- */
+
+export function stampPath(x, y, w, h, r) {
+  const p = new Path2D();
+  const PI = Math.PI;
+
+  const nx = Math.max(2, Math.round(w / (r * 3)));
+  const ny = Math.max(2, Math.round(h / (r * 3)));
+  const sx = w / nx;
+  const sy = h / ny;
+
+  p.moveTo(x, y);
+  for (let i = 0; i < nx; i++) {
+    const c = x + (i + 0.5) * sx;
+    p.lineTo(c - r, y);
+    p.arc(c, y, r, PI, 0, true);
+  }
+  p.lineTo(x + w, y);
+  for (let i = 0; i < ny; i++) {
+    const c = y + (i + 0.5) * sy;
+    p.lineTo(x + w, c - r);
+    p.arc(x + w, c, r, -PI / 2, PI / 2, true);
+  }
+  p.lineTo(x + w, y + h);
+  for (let i = nx - 1; i >= 0; i--) {
+    const c = x + (i + 0.5) * sx;
+    p.lineTo(c + r, y + h);
+    p.arc(c, y + h, r, 0, PI, true);
+  }
+  p.lineTo(x, y + h);
+  for (let i = ny - 1; i >= 0; i--) {
+    const c = y + (i + 0.5) * sy;
+    p.lineTo(x, c + r);
+    p.arc(x, c, r, PI / 2, -PI / 2, true);
+  }
+  p.closePath();
+  return p;
+}
+
+/* -------------------------------------------------------------- postmark --- */
+
+const PM_RADIUS = 0.15;
+
+export function postmarkLayout(pm, W = CANVAS_W, H = CANVAS_H) {
+  return {
+    cx: (pm.x ?? 0.5) * W,
+    cy: (pm.y ?? 0.5) * H,
+    r: W * PM_RADIUS * (pm.scale ?? 1),
+  };
+}
+
+function drawArcText(ctx, text, radius, centreAngle, direction, font, baseRot) {
+  const chars = [...String(text || "").trim()];
+  if (!chars.length) return;
+
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  const step = Math.min(0.24, (Math.PI * 1.2) / chars.length);
+  const start = centreAngle - (direction * step * (chars.length - 1)) / 2;
+
+  chars.forEach((char, i) => {
+    const a = start + direction * step * i;
+    ctx.save();
+    ctx.translate(Math.cos(a) * radius, Math.sin(a) * radius);
+    ctx.rotate(a + baseRot);
+    ctx.fillText(char, 0, 0);
+    ctx.restore();
+  });
+
+  ctx.restore();
+}
+
+function drawPostmark(ctx, pm, W, H, { selected = false } = {}) {
+  const { cx, cy, r } = postmarkLayout(pm, W, H);
+  const ink = pm.color || POSTMARK_DEFAULTS.color;
+  const alpha = pm.opacity ?? POSTMARK_DEFAULTS.opacity;
+  const family = "'Plus Jakarta Sans', sans-serif";
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(((pm.rotation ?? 0) * Math.PI) / 180);
+  ctx.globalAlpha = alpha;
+  ctx.globalCompositeOperation = "multiply";
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+
+  ctx.lineWidth = Math.max(2, r * 0.05);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(1.5, r * 0.026);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.79, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const arcFont = `700 ${Math.max(8, Math.round(r * 0.155))}px ${family}`;
+  drawArcText(ctx, pm.top, r * 0.9, -Math.PI / 2, 1, arcFont, Math.PI / 2);
+  drawArcText(ctx, pm.bottom, r * 0.9, Math.PI / 2, -1, arcFont, -Math.PI / 2);
+
+  const line1 = String(pm.line1 || "").trim();
+  const line2 = String(pm.line2 || "").trim();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  if (line1) {
+    ctx.font = `700 ${Math.max(8, Math.round(r * 0.19))}px ${family}`;
+    ctx.fillText(line1, 0, line2 ? -r * 0.17 : 0);
+  }
+  if (line2) {
+    ctx.font = `600 ${Math.max(8, Math.round(r * 0.13))}px ${family}`;
+    ctx.fillText(line2, 0, line1 ? r * 0.16 : 0);
+  }
+  if (line1 && line2) {
+    ctx.lineWidth = Math.max(1, r * 0.018);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.32, -r * 0.02);
+    ctx.lineTo(r * 0.32, -r * 0.02);
+    ctx.stroke();
+  }
+
+  /* cancellation bars trailing the ring, the way a roller cancel looks */
+  if (pm.bars) {
+    /* start outside the ring so the bars never overlap its edge */
+    const x0 = r * 1.32;
+    const x1 = r * 2.78;
+    const lines = 4;
+    ctx.lineWidth = Math.max(2, r * 0.045);
+    for (let i = 0; i < lines; i++) {
+      const y = -r * 0.42 + (i * r * 0.84) / (lines - 1);
+      ctx.beginPath();
+      for (let step = 0; step <= 20; step++) {
+        const t = step / 20;
+        const x = x0 + (x1 - x0) * t;
+        const wave = Math.sin(t * Math.PI * 4) * r * 0.045;
+        if (step === 0) ctx.moveTo(x, y + wave);
+        else ctx.lineTo(x, y + wave);
+      }
+      ctx.stroke();
+    }
+  }
+
+  /* selection ring lives on the preview only, never in an export */
+  if (selected) {
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.setLineDash([Math.max(5, r * 0.13), Math.max(4, r * 0.1)]);
+    ctx.lineWidth = Math.max(2, r * 0.03);
+    ctx.strokeStyle = "#68c3a5";
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------ photo -- */
+
+function drawPhoto(ctx, image, shiftX, shiftY, state) {
+  if (!image) return;
+  const iw = image.naturalWidth || image.width;
+  const ih = image.naturalHeight || image.height;
+  if (!iw || !ih) return;
+
+  const frame = state.frame || DEFAULT_FRAME;
+  const zoom = Math.max(0.2, frame.zoom ?? 1);
+  const rad = ((frame.rotate ?? 0) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+
+  /* size the image so that, once rotated, it still covers the whole frame */
+  const needW = CANVAS_W * cos + CANVAS_H * sin;
+  const needH = CANVAS_W * sin + CANVAS_H * cos;
+  const s = Math.max(needW / iw, needH / ih) * zoom;
+
+  ctx.save();
+  ctx.translate(shiftX + CANVAS_W / 2, shiftY + CANVAS_H / 2);
+  ctx.rotate(rad);
+  ctx.scale(frame.flipX ? -1 : 1, 1);
+  ctx.drawImage(image, (-iw * s) / 2, (-ih * s) / 2, iw * s, ih * s);
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------ draw --- */
+
+function paintPhoto(ctx, state, image) {
+  const g = geometry(state);
+  const { W, sw, sh, r } = g;
+  const angleRad = (state.rotation * Math.PI) / 180;
+
+  ctx.clearRect(0, 0, W, g.H);
+  drawPhoto(ctx, image, 0, 0, state);
+
+  const hx0 = g.hx - sw / 2;
+  const hy0 = g.hy - sh / 2;
+  const hole = stampPath(hx0, hy0, sw, sh, r);
+
+  ctx.save();
+  ctx.translate(g.hx, g.hy);
+  ctx.rotate(angleRad);
+  ctx.translate(-g.hx, -g.hy);
+
+  ctx.save();
+  ctx.clip(hole);
+  paintPaper(ctx, state.paper, hx0 - 4, hy0 - 4, sw + 8, sh + 8);
+  ctx.shadowColor = "rgba(0,0,0,.6)";
+  ctx.shadowBlur = W * 0.02;
+  ctx.shadowOffsetY = W * 0.008;
+  ctx.fillStyle = "#000";
+  const big = new Path2D();
+  big.rect(hx0 - 300, hy0 - 300, sw + 600, sh + 600);
+  big.addPath(hole);
+  ctx.fill(big, "evenodd");
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function paintStamp(ctx, state, image, { selectedId = null } = {}) {
+  const g = geometry(state);
+  const { W, H, sw, sh, r } = g;
+  const angleRad = (state.rotation * Math.PI) / 180;
+
+  if (state.bg === "paper") {
+    paintPaper(ctx, state.paper, 0, 0, W, H);
+  } else {
+    ctx.clearRect(0, 0, W, H);
+  }
+
+  const tx = (W - sw) / 2;
+  const ty = (H - sh) / 2;
+  const hx0 = g.hx - sw / 2;
+  const hy0 = g.hy - sh / 2;
+  const piece = stampPath(tx, ty, sw, sh, r);
+
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(angleRad);
+  ctx.translate(-W / 2, -H / 2);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.45)";
+  ctx.shadowBlur = W * 0.025;
+  ctx.shadowOffsetY = W * 0.01;
+  ctx.fillStyle = "#fff";
+  ctx.fill(piece);
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(piece);
+  drawPhoto(ctx, image, tx - hx0, ty - hy0, state);
+  ctx.restore();
+
+  for (const pm of state.postmarks || []) {
+    drawPostmark(ctx, pm, W, H, { selected: selectedId === pm.id });
+  }
+
+  ctx.restore();
+}
+
+export function renderStamp({ photoCtx, stampCtx, state, image, selectedId = null }) {
+  if (photoCtx) paintPhoto(photoCtx, state, image);
+  if (stampCtx) paintStamp(stampCtx, state, image, { selectedId });
+}
+
+/* ---------------------------------------------------------------- export --- */
+
+export function pieceBounds(state, { includePostmarks = false } = {}) {
+  const g = geometry(state);
+  const rad = (state.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const cx = g.W / 2;
+  const cy = g.H / 2;
+  const hw = g.sw / 2 + g.r * 0.15;
+  const hh = g.sh / 2 + g.r * 0.15;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const add = (x, y, pad) => {
+    minX = Math.min(minX, x - pad);
+    maxX = Math.max(maxX, x + pad);
+    minY = Math.min(minY, y - pad);
+    maxY = Math.max(maxY, y + pad);
+  };
+
+  for (const [sx, sy] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ]) {
+    const x = sx * hw;
+    const y = sy * hh;
+    add(cx + x * cos - y * sin, cy + x * sin + y * cos, 0);
+  }
+
+  if (includePostmarks) {
+    for (const pm of state.postmarks || []) {
+      const l = postmarkLayout(pm, g.W, g.H);
+      const x = l.cx - cx;
+      const y = l.cy - cy;
+      add(cx + x * cos - y * sin, cy + x * sin + y * cos, l.r * 1.08);
+
+      if (pm.bars) {
+        /* the bars stick out past the ring, so the trim box has to cover them */
+        const prad = ((pm.rotation ?? 0) * Math.PI) / 180;
+        for (const bx of [l.r * 1.3, l.r * 2.78]) {
+          for (const by of [-l.r * 0.5, l.r * 0.5]) {
+            const bx2 = l.cx + bx * Math.cos(prad) - by * Math.sin(prad);
+            const by2 = l.cy + bx * Math.sin(prad) + by * Math.cos(prad);
+            const ox = bx2 - cx;
+            const oy = by2 - cy;
+            add(cx + ox * cos - oy * sin, cy + ox * sin + oy * cos, 0);
+          }
+        }
+      }
+    }
+  }
+
+  const x = Math.max(0, Math.floor(minX));
+  const y = Math.max(0, Math.floor(minY));
+  const right = Math.min(g.W, Math.ceil(maxX));
+  const bottom = Math.min(g.H, Math.ceil(maxY));
+
+  return { x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
+}
+
+export function renderExportCanvas({ state, image, kind = "stamp", trim = true, scale = 1 }) {
+  const includePostmarks = kind === "stamp";
+  const bounds = trim
+    ? pieceBounds(state, { includePostmarks })
+    : { x: 0, y: 0, w: CANVAS_W, h: CANVAS_H };
+
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, Math.round(bounds.w * scale));
+  out.height = Math.max(1, Math.round(bounds.h * scale));
+
+  const ctx = out.getContext("2d");
+  ctx.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
+
+  if (kind === "stamp") paintStamp(ctx, state, image);
+  else paintPhoto(ctx, state, image);
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return out;
+}
+
+/* ------------------------------------------------------------- sheet ----- */
+
+/* real paper, at a real print resolution */
+export const PAGE_SIZES = {
+  a4: { label: "A4", mmW: 210, mmH: 297 },
+  letter: { label: "Letter", mmW: 215.9, mmH: 279.4 },
+};
+
+export const PRINT_DPI = 300;
+export const SHEET_MARGIN_MM = 10;
+export const SHEET_GAP_MM = 6;
+
+const mmToPx = (mm) => (mm / 25.4) * PRINT_DPI;
+
+/*
+ * Lays the tiles out in millimetres so the sheet comes out at true size: a
+ * 40 mm tile measures 40 mm on the paper, not 40 mm of screen pixels.
+ */
+export function sheetPlan({
+  page = "a4",
+  mm = 40,
+  aspect = 1,
+  marginMm = SHEET_MARGIN_MM,
+  gapMm = SHEET_GAP_MM,
+} = {}) {
+  const size = PAGE_SIZES[page] || PAGE_SIZES.a4;
+  const availW = size.mmW - marginMm * 2;
+  const availH = size.mmH - marginMm * 2;
+
+  let tileMm = Math.min(mm, availW);
+  let tileMmH = tileMm * aspect;
+  if (tileMmH > availH) {
+    const fit = availH / tileMmH;
+    tileMm *= fit;
+    tileMmH *= fit;
+  }
+  const clamped = tileMm < mm - 0.01;
+
+  const cols = Math.max(1, Math.floor((availW + gapMm) / (tileMm + gapMm)));
+  const rows = Math.max(1, Math.floor((availH + gapMm) / (tileMmH + gapMm)));
+
+  const gridW = cols * tileMm + (cols - 1) * gapMm;
+  const gridH = rows * tileMmH + (rows - 1) * gapMm;
+
+  return {
+    page,
+    label: size.label,
+    dpi: PRINT_DPI,
+    pageW: Math.round(mmToPx(size.mmW)),
+    pageH: Math.round(mmToPx(size.mmH)),
+    cols,
+    rows,
+    count: cols * rows,
+    tileMm: +tileMm.toFixed(1),
+    tileMmH: +tileMmH.toFixed(1),
+    tileW: Math.round(mmToPx(tileMm)),
+    tileH: Math.round(mmToPx(tileMmH)),
+    gapPx: mmToPx(gapMm),
+    x0: mmToPx((size.mmW - gridW) / 2),
+    y0: mmToPx((size.mmH - gridH) / 2),
+    clamped,
+  };
+}
+
+/* corner crop marks, sitting in the gap outside each tile */
+function drawCutMarks(ctx, x, y, w, h, gap) {
+  const arm = Math.min(gap * 0.55, mmToPx(2.2));
+  const offset = Math.min(gap * 0.16, mmToPx(0.6));
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(20, 24, 23, 0.65)";
+  ctx.lineWidth = Math.max(1, mmToPx(0.12));
+  ctx.beginPath();
+  for (const [cx, cy, sx, sy] of [
+    [x, y, 1, 1],
+    [x + w, y, -1, 1],
+    [x, y + h, 1, -1],
+    [x + w, y + h, -1, -1],
+  ]) {
+    ctx.moveTo(cx - sx * offset, cy);
+    ctx.lineTo(cx - sx * (offset + arm), cy);
+    ctx.moveTo(cx, cy - sy * offset);
+    ctx.lineTo(cx, cy - sy * (offset + arm));
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function renderSheet({ state, image, page = "a4", mm = 40 }) {
+  const bounds = pieceBounds(state, { includePostmarks: true });
+  const plan = sheetPlan({
+    page,
+    mm,
+    aspect: bounds.h / Math.max(1, bounds.w),
+  });
+
+  const out = document.createElement("canvas");
+  out.width = plan.pageW;
+  out.height = plan.pageH;
+  const ctx = out.getContext("2d");
+
+  /* the page is plain white: the tiles carry their own paper tint */
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, out.width, out.height);
+
+  const tile = renderExportCanvas({
+    state: { ...state, bg: "clear" },
+    image,
+    kind: "stamp",
+    trim: true,
+    scale: plan.tileW / Math.max(1, bounds.w),
+  });
+
+  const stepX = plan.tileW + plan.gapPx;
+  const stepY = plan.tileH + plan.gapPx;
+
+  for (let row = 0; row < plan.rows; row++) {
+    for (let col = 0; col < plan.cols; col++) {
+      const x = plan.x0 + col * stepX;
+      const y = plan.y0 + row * stepY;
+      ctx.drawImage(tile, x, y, plan.tileW, plan.tileH);
+      drawCutMarks(ctx, x, y, plan.tileW, plan.tileH, plan.gapPx);
+    }
+  }
+
+  return { canvas: out, plan };
+}

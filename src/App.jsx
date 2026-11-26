@@ -324,7 +324,6 @@ export default function App() {
   const pinchRef = useRef(null);
   const ctxRef = useRef({ photo: null, stamp: null });
   const drawKeysRef = useRef({ photo: "", stamp: "" });
-  const stampPendingRef = useRef(false);
   const lastPostmarksRef = useRef(null);
   const imageElRef = useRef(image.el);
   const exportTimerRef = useRef(0);
@@ -406,10 +405,8 @@ export default function App() {
 
   /*
    * One redraw per animation frame, and only the canvases whose inputs actually
-   * changed. While the cut window is being dragged or resized the isolated
-   * stamp is skipped outright — it is the same piece seen twice, and halving the
-   * per-frame raster work is worth more than a second pane tracking a gesture
-   * that isn't aimed at it. It catches up on pointer-up.
+   * changed. Both panes show the same cut from different angles, so a step of
+   * the cut reaches both of them.
    */
   const drawNow = useCallback(() => {
     const state = stampRefState.current;
@@ -447,14 +444,12 @@ export default function App() {
     const drawPhoto = photoKey !== drawKeysRef.current.photo;
     /* postmarks are replaced immutably, so identity beats stringifying them */
     const marksMoved = lastPostmarksRef.current !== state.postmarks;
-    let drawStamp = stampKey !== drawKeysRef.current.stamp || marksMoved;
-
-    const gesture = dragRef.current;
-    const deferStamp = !!gesture && (gesture.mode === "cut" || gesture.mode === "resize");
-    if (drawStamp && deferStamp) {
-      stampPendingRef.current = true;
-      drawStamp = false;
-    }
+    /*
+     * The stamp pane is never skipped during a gesture: the cut position is the
+     * stamp position, so the hole slides over the photo and the isolated pane
+     * has to follow it frame by frame.
+     */
+    const drawStamp = stampKey !== drawKeysRef.current.stamp || marksMoved;
 
     if (!drawPhoto && !drawStamp) return;
 
@@ -993,16 +988,8 @@ export default function App() {
       pinchRef.current = null;
       setPinching(false);
     }
-    const gesture = dragRef.current;
-    const wasCutting = gesture?.mode === "cut" || gesture?.mode === "resize";
     dragRef.current = null;
     setDragging(false);
-    /* the stamp pane was held back for this gesture: paint it once, now */
-    if (wasCutting && stampPendingRef.current) {
-      stampPendingRef.current = false;
-      drawKeysRef.current.stamp = "";
-      drawNowRef.current();
-    }
   };
 
   /* ------------------------------------------------------------- postmark -- */

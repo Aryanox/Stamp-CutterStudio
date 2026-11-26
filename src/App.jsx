@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CANVAS_H,
   CANVAS_W,
@@ -1410,71 +1410,13 @@ export default function App() {
   const touchHint = "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
   const closeSheet = () => setSheetOpen(false);
 
-  const panelVersion = [
-    openGroups.photo,
-    openGroups.postmark,
-    openGroups.stamp,
-    openGroups.export,
-    openGroups.sheet,
-    openGroups.presets,
-    image.name,
-    tone.brightness,
-    tone.contrast,
-    tone.saturation,
-    stamp.rotation,
-    stamp.shape,
-    stamp.size,
-    stamp.perf,
-    stamp.cx,
-    stamp.cy,
-    stamp.paper,
-    stamp.bg,
-    frame.zoom,
-    frame.rotate,
-    frame.flipX,
-    ratio,
-    selectedPostmark,
-    activePostmark?.id,
-    stamp.postmarks
-      .map((pm) =>
-        [pm.id, pm.top, pm.bottom, pm.line1, pm.line2, pm.color, pm.opacity, pm.scale, pm.bars, pm.rotation, pm.x, pm.y].join(","),
-      )
-      .join(";"),
-    exportOpts.trim,
-    exportOpts.print,
-    exportOpts.scale,
-    exportOpts.mm,
-    exportOpts.dpi,
-    exportSides.w,
-    exportSides.h,
-    Math.round(printHeightMm * 10),
-    printCapped,
-    sheetOpts.page,
-    sheetOpts.mm,
-    sheetOpts.bleed,
-    sheetPlanNow.cols,
-    sheetPlanNow.rows,
-    sheetPlanNow.count,
-    sheetPlanNow.tileMm,
-    sheetPlanNow.tileMmH,
-    sheetPlanNow.label,
-    sheetPlanNow.clamped,
-    presets.map((preset) => preset.id + preset.name).join(";"),
-    presetName,
-    undoCount,
-    redoCount,
-    historySteps.length,
-    touchHint,
-  ].join("|");
-
   /*
-   * The panel only re-renders when something it displays changed: it is a large
-   * tree of inputs, and it used to be rebuilt for toasts, theme switches and
-   * every pointer-flag flip. Comparing a version string is cheaper than diffing
-   * the tree, and an unchanged element lets React skip the subtree entirely.
+   * The panel is rebuilt with the rest of the app. A hand-maintained version
+   * string used to memoise it, but a drag changes the position readouts the
+   * panel shows, so it re-rendered on every drag frame regardless: the memo
+   * only skipped unrelated updates and could silently freeze a missed field.
    */
-  const panel = useMemo(
-    () => (
+  const panel = (
 <section className={canvasClass("panel", sheetOpen && "open")} aria-label="Controls">
         <div className="sheet-head">
           <span>Controls</span>
@@ -2326,8 +2268,6 @@ export default function App() {
           </p>
         </Group>
       </section>
-    ),
-    [panelVersion],
   );
 
   return (

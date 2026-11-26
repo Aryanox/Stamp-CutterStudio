@@ -162,6 +162,22 @@ export function cutHandles(state) {
   });
 }
 
+/*
+ * The cut window is a rotated rectangle: a press counts as "on the window" only
+ * inside it, so the rest of the photo is not a grab handle.
+ */
+export function hitsPiece(state, x, y) {
+  const g = geometry(state);
+  const rad = (state.rotation * Math.PI) / 180;
+  const dx = x - g.hx;
+  const dy = y - g.hy;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const localX = dx * cos + dy * sin;
+  const localY = -dx * sin + dy * cos;
+  return Math.abs(localX) <= g.sw / 2 && Math.abs(localY) <= g.sh / 2;
+}
+
 export function stampPath(x, y, w, h, r) {
   const p = new Path2D();
   const PI = Math.PI;

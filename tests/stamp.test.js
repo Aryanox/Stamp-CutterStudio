@@ -9,6 +9,7 @@ import {
   clampUnit,
   cutHandles,
   geometry,
+  hitsPiece,
   pieceBounds,
   postmarkLayout,
   sheetPlan,
@@ -130,4 +131,19 @@ test("sheetPlan reports when it had to shrink the tiles", () => {
   const tight = sheetPlan({ page: "a4", mm: 90, aspect: 4 });
   assert.equal(tight.clamped, true);
   assert.ok(tight.tileMm < 90);
+});
+
+test("hitsPiece only accepts presses inside the cut window", () => {
+  const state = { ...DEFAULT_STATE, rotation: 0 };
+  const g = geometry(state);
+  assert.equal(hitsPiece(state, g.hx, g.hy), true, "centre is inside");
+  assert.equal(hitsPiece(state, g.hx + g.sw / 2 - 1, g.hy), true, "just inside the edge");
+  assert.equal(hitsPiece(state, g.hx + g.sw / 2 + 2, g.hy), false, "just outside the edge");
+  assert.equal(hitsPiece(state, 4, 4), false, "the corner of the photo is not the window");
+
+  /* the window turns with the stamp, so the probe point turns with it */
+  const turned = { ...state, rotation: 90 };
+  const gt = geometry(turned);
+  assert.equal(hitsPiece(turned, gt.hx, gt.hy + gt.sw / 2 - 2), true);
+  assert.equal(hitsPiece(turned, gt.hx, gt.hy + gt.sw / 2 + 4), false);
 });

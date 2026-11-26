@@ -6,11 +6,11 @@ import {
   DEFAULT_STATE,
   DEFAULT_TONE,
   POSTMARK_DEFAULTS,
-  clampCenter,
   clampUnit,
   createSampleImage,
   cutHandles,
   geometry,
+  hitsPiece,
   pieceBounds,
   postmarkLayout,
   renderExportCanvas,
@@ -784,14 +784,33 @@ export default function App() {
     };
   };
 
+  /*
+   * A drag moves the window by how far the pointer travelled, not to where the
+   * pointer is: grabbing the window should not snap its centre under the finger.
+   * The start point and centre are captured on pointerdown, so a coalesced
+   * stream of moves cannot accumulate drift.
+   */
   const moveCut = (clientX, clientY) => {
     const canvas = photoRef.current;
-    if (!canvas) return;
+    const drag = dragRef.current;
+    if (!canvas || drag?.mode !== "cut") return;
+    const { scaleX, scaleY } = clientToCanvas(canvas, clientX, clientY);
+    const g = geometry(stampRefState.current);
+    const spanX = Math.max(1, g.W - g.sw - 2 * g.m);
+    const spanY = Math.max(1, g.H - g.sh - 2 * g.m);
+    const cx = clampUnit(drag.cx + ((clientX - drag.clientX) * scaleX) / spanX);
+    const cy = clampUnit(drag.cy + ((clientY - drag.clientY) * scaleY) / spanY);
+    commit(
+      (prev) => (prev.cx === cx && prev.cy === cy ? prev : { ...prev, cx, cy }),
+      { coalesce: true },
+    );
+  };
+
+  const hitsCut = (clientX, clientY) => {
+    const canvas = photoRef.current;
+    if (!canvas) return false;
     const { x, y } = clientToCanvas(canvas, clientX, clientY);
-    commit((prev) => {
-      const { cx, cy } = clampCenter(prev, x, y);
-      return cx === prev.cx && cy === prev.cy ? prev : { ...prev, cx, cy };
-    });
+    return hitsPiece(stampRefState.current, x, y);
   };
 
   const hitsCutHandle = (clientX, clientY) => {
@@ -948,15 +967,20 @@ export default function App() {
       }
       return;
     }
+    /* a press on the photo outside the window is not a grab: nothing moves */
+    if (!hitsCut(event.clientX, event.clientY)) return;
     const touch = startDrag(event, {
       mode: "cut",
       startX: event.clientX,
       startY: event.clientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      cx: stampRefState.current.cx,
+      cy: stampRefState.current.cy,
     });
     if (touch) return;
     pointerCapture(event);
     setDragging(true);
-    moveCut(event.clientX, event.clientY);
   };
 
   const onPhotoPointerMove = (event) => {
@@ -2377,7 +2401,7 @@ export default function App() {
               width={CANVAS_W}
               height={CANVAS_H}
               tabIndex={0}
-              aria-label="Photo with cutout preview. Drag to move the cut window, pinch to zoom and straighten, or use the arrow keys."
+              aria-label="Photo with cutout preview. Drag the cut window to move it, pinch to zoom and straighten, or use the arrow keys."
               className={canvasClass(dragActive && "over")}
               style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
               onPointerDown={onPhotoPointerDown}

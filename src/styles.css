@@ -523,6 +523,63 @@ input[type="range"]::-moz-range-thumb {
   color: #ffb3a3;
 }
 
+/* undo / redo live in the header so they are reachable without opening a group */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.icon-btn:hover:not([disabled]) {
+  border-color: var(--acc);
+  color: var(--acc);
+}
+
+.icon-btn[disabled] {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* the recent-edits list in the Presets & History group */
+.hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.hist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.76rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hist-item:hover {
+  border-color: var(--acc);
+}
+
+.hist-n {
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+
 .field {
   display: flex;
   flex-direction: column;

@@ -4,10 +4,13 @@ import {
   CANVAS_W,
   DEFAULT_FRAME,
   DEFAULT_STATE,
+  DEFAULT_TONE,
   POSTMARK_DEFAULTS,
   clampCenter,
   clampUnit,
   createSampleImage,
+  cutHandles,
+  geometry,
   pieceBounds,
   postmarkLayout,
   renderExportCanvas,
@@ -15,6 +18,7 @@ import {
   renderStamp,
   sheetPlan,
 } from "./lib/stamp.js";
+import { loadPhoto, savePhoto } from "./lib/photoStore.js";
 import { loadPresets, loadSession, loadTheme, savePresets, saveSession, saveTheme } from "./lib/storage.js";
 
 const SHAPES = [
@@ -40,6 +44,24 @@ const POSTMARK_INKS = ["#1f2933", "#111111", "#8c2f2f", "#31543f"];
 const SCALES = [1, 2, 3];
 const DPIS = [150, 300, 600];
 
+/* the trim ratios real stamps are cut to */
+const RATIOS = [
+  { label: "Free", value: null },
+  { label: "1:1", value: 1 },
+  { label: "4:3", value: 4 / 3 },
+  { label: "5:4", value: 1.25 },
+  { label: "3:2", value: 1.5 },
+];
+
+/*
+ * Every frame redraws the photo, so a 48 MP phone shot is pure cost for a
+ * 1080 px preview: it is decoded once and kept at this long edge instead.
+ */
+const MAX_PHOTO_PX = 2000;
+
+/* how close, in canvas pixels, a pointer has to be to a corner grip */
+const HANDLE_HIT = 34;
+
 const SAMPLE_NOTE = "Sample loaded. Drag photo preview to adjust cutout.";
 
 const MAX_HISTORY = 60;
@@ -51,7 +73,7 @@ const TOUCH_SLOP = 8;
 const MAX_EXPORT_PX = 8192;
 
 const EXPORT_DEFAULTS = { trim: true, scale: 2, print: false, mm: 40, dpi: 300 };
-const SHEET_DEFAULTS = { page: "a4", mm: 40 };
+const SHEET_DEFAULTS = { page: "a4", mm: 40, bleed: 0 };
 
 const makeId = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -59,6 +81,89 @@ const makeId = () =>
     : `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 
 const canvasClass = (...extra) => extra.filter(Boolean).join(" ") || undefined;
+
+/* history entries are labelled by what actually changed */
+const CHANGE_LABELS = {
+  rotation: "Stamp rotation",
+  shape: "Stamp aspect",
+  size: "Stamp scale",
+  perf: "Tooth density",
+  paper: "Paper tint",
+  bg: "Background",
+  cx: "Position",
+  cy: "Position",
+  frame: "Framing",
+  tone: "Photo tone",
+  postmarks: "Postmarks",
+};
+
+const describeChange = (prev, next) => {
+  const keys = Object.keys(next).filter((key) => next[key] !== prev[key]);
+  if (!keys.length) return "Change";
+  const labels = [...new Set(keys.map((key) => CHANGE_LABELS[key] || key))];
+  return labels.slice(0, 2).join(" + ") + (labels.length > 2 ? "…" : "");
+};
+
+function canvasBlob(source, type = "image/jpeg", quality = 0.92) {
+  return new Promise((resolve) => {
+    if (!source?.toBlob) {
+      resolve(null);
+      return;
+    }
+    source.toBlob((blob) => resolve(blob), type, quality);
+  });
+}
+
+/*
+ * Decode once, and downscale anything bigger than the preview can use. The
+ * downscaled copy is what gets stored, so a reload never re-reads a 12 MB file.
+ */
+async function preparePhoto(file) {
+  if (typeof createImageBitmap !== "function") return null;
+
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return null;
+  }
+
+  const long = Math.max(bitmap.width || 0, bitmap.height || 0);
+  if (!long) return null;
+  if (long <= MAX_PHOTO_PX) return { el: bitmap, blob: file };
+
+  const fit = MAX_PHOTO_PX / long;
+  const w = Math.max(1, Math.round(bitmap.width * fit));
+  const h = Math.max(1, Math.round(bitmap.height * fit));
+
+  /* ask the decoder to resize: cheaper than decoding full size and sampling */
+  try {
+    const small = await createImageBitmap(file, {
+      resizeWidth: w,
+      resizeHeight: h,
+      resizeQuality: "high",
+    });
+    const copy = document.createElement("canvas");
+    copy.width = small.width;
+    copy.height = small.height;
+    copy.getContext("2d").drawImage(small, 0, 0);
+    const blob = await canvasBlob(copy);
+    bitmap.close?.();
+    return { el: small, blob: blob || file };
+  } catch {
+    /* resize options are newer than the API itself: fall through to a canvas */
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close?.();
+  const blob = await canvasBlob(canvas);
+  return { el: canvas, blob: blob || file };
+}
 
 /* a collapsible chapter of the controls panel */
 function Group({ id, title, meta, open, onToggle, children }) {
@@ -143,6 +248,7 @@ function hydrate(saved) {
     ...DEFAULT_STATE,
     ...saved,
     frame: { ...DEFAULT_FRAME, ...(saved.frame || {}) },
+    tone: { ...DEFAULT_TONE, ...(saved.tone || {}) },
     postmarks: Array.isArray(saved.postmarks)
       ? saved.postmarks.map((pm) => ({ ...POSTMARK_DEFAULTS, ...pm, id: pm?.id || makeId() }))
       : [],
@@ -179,6 +285,8 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [pinching, setPinching] = useState(false);
+  const [ratio, setRatio] = useState(() => boot.current.session?.ratio ?? null);
+  const [photoReady, setPhotoReady] = useState(false);
   const [undoCount, setUndoCount] = useState(0);
   const [redoCount, setRedoCount] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -198,6 +306,8 @@ export default function App() {
   const fileRef = useRef(null);
   const dragRef = useRef(null);
   const stampRefState = useRef(stamp);
+  const ratioRef = useRef(ratio);
+  const presetFileRef = useRef(null);
   const historyRef = useRef([]);
   const redoRef = useRef([]);
   const lastChangeRef = useRef(0);
@@ -211,6 +321,7 @@ export default function App() {
   const imageNameRef = useRef(image.name);
 
   stampRefState.current = stamp;
+  ratioRef.current = ratio;
   imageNameRef.current = image.name;
 
   /*
@@ -282,6 +393,9 @@ export default function App() {
         state.frame.zoom,
         state.frame.rotate,
         state.frame.flipX,
+        state.tone?.brightness,
+        state.tone?.contrast,
+        state.tone?.saturation,
       ].join("|");
     const stampKey = [
       id,
@@ -307,6 +421,7 @@ export default function App() {
       state,
       image: image.el,
       selectedId: selectedPostmark,
+      showHandles: true,
     });
     drawKeysRef.current = {
       photo: drawPhoto ? photoKey : drawKeysRef.current.photo,
@@ -359,9 +474,49 @@ export default function App() {
     };
   }, []);
 
-  /* the bundled sample photo replaces the placeholder once it arrives */
+  /*
+   * The uploaded photo comes back from IndexedDB: the look already survived a
+   * reload, so restoring the framing around a placeholder was the odd part.
+   */
   useEffect(() => {
-    if (imageNameRef.current !== SAMPLE_NOTE) return undefined;
+    let alive = true;
+    (async () => {
+      const record = await loadPhoto();
+      if (!alive) return;
+      if (record) {
+        try {
+          const el =
+            typeof createImageBitmap === "function"
+              ? await createImageBitmap(record.blob)
+              : await new Promise((resolve, reject) => {
+                  const img = new Image();
+                  const url = URL.createObjectURL(record.blob);
+                  img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    resolve(img);
+                  };
+                  img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    reject(new Error("decode-failed"));
+                  };
+                  img.src = url;
+                });
+          if (!alive) return;
+          setImage({ el, name: record.name || "Restored photo" });
+        } catch {
+          /* a stale record falls back to the sample rather than blocking boot */
+        }
+      }
+      if (alive) setPhotoReady(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /* the bundled sample photo fills in only when nothing was restored */
+  useEffect(() => {
+    if (!photoReady || imageNameRef.current !== SAMPLE_NOTE) return undefined;
     let alive = true;
     const img = new Image();
     img.onload = () => {
@@ -371,7 +526,7 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [photoReady]);
 
   /* once a drag owns the gesture, keep the page from scrolling under the finger */
   useEffect(() => {
@@ -390,11 +545,11 @@ export default function App() {
   /* keep the current look between visits */
   useEffect(() => {
     const timer = setTimeout(
-      () => saveSession({ stamp, exportOpts, sheetOpts, selectedPostmark }),
+      () => saveSession({ stamp, exportOpts, sheetOpts, selectedPostmark, ratio }),
       250,
     );
     return () => clearTimeout(timer);
-  }, [stamp, exportOpts, sheetOpts, selectedPostmark]);
+  }, [stamp, exportOpts, sheetOpts, selectedPostmark, ratio]);
 
   /* a link loads once; after that this browser's session is the source of truth */
   useEffect(() => {
@@ -425,7 +580,10 @@ export default function App() {
     const now = Date.now();
     const gap = now - lastChangeRef.current;
     if (!coalesce || gap > 450) {
-      historyRef.current = [...historyRef.current.slice(-(MAX_HISTORY - 1)), current];
+      historyRef.current = [
+        ...historyRef.current.slice(-(MAX_HISTORY - 1)),
+        { state: current, label: describeChange(current, next) },
+      ];
       redoRef.current = [];
       setUndoCount(historyRef.current.length);
       setRedoCount(0);
@@ -438,28 +596,59 @@ export default function App() {
   const undo = useCallback(() => {
     const past = historyRef.current;
     if (!past.length) return;
-    const previous = past[past.length - 1];
+    const step = past[past.length - 1];
     historyRef.current = past.slice(0, -1);
-    redoRef.current = [stampRefState.current, ...redoRef.current].slice(0, MAX_HISTORY);
+    redoRef.current = [
+      { state: stampRefState.current, label: step.label },
+      ...redoRef.current,
+    ].slice(0, MAX_HISTORY);
     lastChangeRef.current = Date.now();
     setUndoCount(historyRef.current.length);
     setRedoCount(redoRef.current.length);
-    stampRefState.current = previous;
-    setStamp(previous);
+    stampRefState.current = step.state;
+    setStamp(step.state);
   }, []);
 
   const redo = useCallback(() => {
     const future = redoRef.current;
     if (!future.length) return;
-    const [next, ...rest] = future;
-    historyRef.current = [...historyRef.current.slice(-(MAX_HISTORY - 1)), stampRefState.current];
+    const [step, ...rest] = future;
+    historyRef.current = [
+      ...historyRef.current.slice(-(MAX_HISTORY - 1)),
+      { state: stampRefState.current, label: step.label },
+    ];
     redoRef.current = rest;
     lastChangeRef.current = Date.now();
     setUndoCount(historyRef.current.length);
     setRedoCount(rest.length);
-    stampRefState.current = next;
-    setStamp(next);
+    stampRefState.current = step.state;
+    setStamp(step.state);
   }, []);
+
+  /* jumping to a row in the history list is an undo of everything above it */
+  const jumpTo = useCallback((index) => {
+    const past = historyRef.current;
+    const target = past[index];
+    if (!target) return;
+    const newer = past.slice(index + 1).reverse();
+    redoRef.current = [
+      { state: stampRefState.current, label: target.label },
+      ...newer,
+      ...redoRef.current,
+    ].slice(0, MAX_HISTORY);
+    historyRef.current = past.slice(0, index);
+    lastChangeRef.current = Date.now();
+    setUndoCount(historyRef.current.length);
+    setRedoCount(redoRef.current.length);
+    stampRefState.current = target.state;
+    setStamp(target.state);
+  }, []);
+
+  const setTone = (patch) =>
+    commit(
+      (prev) => ({ ...prev, tone: { ...DEFAULT_TONE, ...prev.tone, ...patch } }),
+      { coalesce: true },
+    );
 
   const resetAll = () => {
     commit(() => DEFAULT_STATE);
@@ -497,25 +686,46 @@ export default function App() {
       notifyUpload(`“${file.name}” isn’t an image the browser can open. Try JPEG, PNG or WebP.`, true);
       return;
     }
-    if (file.size > 25 * 1024 * 1024) {
-      notifyUpload("That file is over 25 MB — a smaller copy will be quicker to edit.", true);
-    }
-    const reader = new FileReader();
-    reader.onerror = () => notifyUpload("That file couldn’t be read. Try uploading it again.", true);
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        setImage({ el: img, name: file.name });
-        notifyUpload("Photo loaded — drag the preview to frame the cutout.");
+
+    const heavy = file.size > 25 * 1024 * 1024;
+
+    /* formats createImageBitmap refuses still have a chance through <img> */
+    const fallback = () => {
+      const reader = new FileReader();
+      reader.onerror = () =>
+        notifyUpload("That file couldn’t be read. Try uploading it again.", true);
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          setImage({ el: img, name: file.name });
+          savePhoto(file, file.name);
+          notifyUpload("Photo loaded — drag the preview to frame the cutout.");
+        };
+        img.onerror = () =>
+          notifyUpload(
+            "That image couldn’t be decoded. HEIC and RAW files need converting to JPEG or PNG first.",
+            true,
+          );
+        img.src = reader.result;
       };
-      img.onerror = () =>
-        notifyUpload(
-          "That image couldn’t be decoded. HEIC and RAW files need converting to JPEG or PNG first.",
-          true,
-        );
-      img.src = reader.result;
+      reader.readAsDataURL(file);
     };
-    reader.readAsDataURL(file);
+
+    preparePhoto(file)
+      .then((prepared) => {
+        if (!prepared) {
+          fallback();
+          return;
+        }
+        setImage({ el: prepared.el, name: file.name });
+        savePhoto(prepared.blob, file.name);
+        notifyUpload(
+          heavy
+            ? "Photo loaded and scaled down — dragging stays smooth."
+            : "Photo loaded — drag the preview to frame the cutout.",
+        );
+      })
+      .catch(fallback);
   }, []);
 
   const onFileChange = (event) => {
@@ -541,6 +751,63 @@ export default function App() {
       const { cx, cy } = clampCenter(prev, x, y);
       return cx === prev.cx && cy === prev.cy ? prev : { ...prev, cx, cy };
     });
+  };
+
+  const hitsCutHandle = (clientX, clientY) => {
+    const canvas = photoRef.current;
+    if (!canvas) return false;
+    const { x, y } = clientToCanvas(canvas, clientX, clientY);
+    return cutHandles(stampRefState.current).some(
+      (handle) => Math.hypot(handle.x - x, handle.y - y) <= HANDLE_HIT,
+    );
+  };
+
+  /*
+   * Corner drags resize about the middle of the cut window: the opposite corner
+   * mirrors the one under the finger, and cx/cy are re-derived so the window
+   * grows outwards instead of drifting under the pointer.
+   */
+  const resizeCut = (clientX, clientY) => {
+    const canvas = photoRef.current;
+    if (!canvas) return;
+    const { x, y } = clientToCanvas(canvas, clientX, clientY);
+    const state = stampRefState.current;
+    const g = geometry(state);
+    const rad = (state.rotation * Math.PI) / 180;
+    const dx = x - g.hx;
+    const dy = y - g.hy;
+    const localX = dx * Math.cos(rad) + dy * Math.sin(rad);
+    const localY = -dx * Math.sin(rad) + dy * Math.cos(rad);
+
+    const lock = ratioRef.current;
+    let sw = Math.min(g.W * 0.92, Math.max(g.W * 0.1, Math.abs(localX) * 2));
+    let sh = Math.max(1, Math.abs(localY) * 2);
+
+    if (lock) {
+      sh = sw / lock;
+      if (sh > g.H * 0.6) {
+        sh = g.H * 0.6;
+        sw = sh * lock;
+      }
+    } else {
+      sh = Math.min(g.H * 0.6, Math.max(g.H * 0.08, sh));
+    }
+
+    const size = Math.min(0.92, Math.max(0.1, sw / g.W));
+    const shape = lock || Math.min(5, Math.max(0.2, sw / sh));
+    const fitted = geometry({ ...state, size, shape });
+    const spanX = Math.max(1, fitted.W - fitted.sw - 2 * fitted.m);
+    const spanY = Math.max(1, fitted.H - fitted.sh - 2 * fitted.m);
+    const cx = clampUnit((g.hx - fitted.m - fitted.sw / 2) / spanX);
+    const cy = clampUnit((g.hy - fitted.m - fitted.sh / 2) / spanY);
+
+    commit(
+      (prev) =>
+        prev.size === size && prev.shape === shape && prev.cx === cx && prev.cy === cy
+          ? prev
+          : { ...prev, size, shape, cx, cy },
+      { coalesce: true },
+    );
   };
 
   /*
@@ -628,6 +895,18 @@ export default function App() {
       }
     }
     if (pinchRef.current) return;
+    if (hitsCutHandle(event.clientX, event.clientY)) {
+      const grabbed = startDrag(
+        event,
+        { mode: "resize", startX: event.clientX, startY: event.clientY },
+        { claim: true },
+      );
+      if (!grabbed) {
+        pointerCapture(event);
+        setDragging(true);
+      }
+      return;
+    }
     const touch = startDrag(event, {
       mode: "cut",
       startX: event.clientX,
@@ -644,6 +923,11 @@ export default function App() {
       pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     }
     if (pinchMove()) return;
+    if (dragRef.current?.mode === "resize") {
+      if (resolveIntent(event) !== "drag") return;
+      resizeCut(event.clientX, event.clientY);
+      return;
+    }
     if (dragRef.current?.mode !== "cut") return;
     if (resolveIntent(event) !== "drag") return;
     moveCut(event.clientX, event.clientY);
@@ -911,6 +1195,7 @@ export default function App() {
       image: image.el,
       page: sheetOpts.page,
       mm: sheetOpts.mm,
+      bleedMm: sheetOpts.bleed,
     });
     const saved = await saveCanvas(canvas, `${baseName()}-sheet-${plan.page}.png`);
     if (saved) {
@@ -971,6 +1256,52 @@ export default function App() {
     }
   };
 
+  const exportPresets = () => {
+    if (!presets.length) {
+      showToast("Save a preset first — there's nothing to export yet.", true);
+      return;
+    }
+    const blob = new Blob(
+      [JSON.stringify({ app: "stamp-cutter-studio", version: 1, presets }, null, 2)],
+      { type: "application/json" },
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.download = "stamp-presets.json";
+    link.href = url;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 20000);
+    showToast(`Exported ${presets.length} preset${presets.length === 1 ? "" : "s"}.`);
+  };
+
+  const importPresets = async (file) => {
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const incoming = Array.isArray(parsed) ? parsed : parsed?.presets;
+      if (!Array.isArray(incoming)) throw new Error("not-a-preset-file");
+      const clean = incoming
+        .filter((preset) => preset && typeof preset === "object" && preset.stamp)
+        .map((preset) => ({
+          id: makeId(),
+          name: String(preset.name || "Imported look").slice(0, 60),
+          stamp: hydrate(preset.stamp),
+        }))
+        .slice(0, 50);
+      if (!clean.length) throw new Error("empty");
+      /* same name means same preset: the imported one wins */
+      const names = new Set(clean.map((preset) => preset.name));
+      const next = [...presets.filter((preset) => !names.has(preset.name)), ...clean];
+      setPresets(next);
+      savePresets(next);
+      showToast(`Imported ${clean.length} preset${clean.length === 1 ? "" : "s"}.`);
+    } catch {
+      showToast("That file isn’t a presets export from this app.", true);
+    }
+  };
+
   /* ------------------------------------------------------------------ ui -- */
 
   const dropHandlers = {
@@ -988,6 +1319,8 @@ export default function App() {
 
   const activePostmark = stamp.postmarks.find((pm) => pm.id === selectedPostmark) || null;
   const frame = stamp.frame || DEFAULT_FRAME;
+  const tone = { ...DEFAULT_TONE, ...(stamp.tone || {}) };
+  const historySteps = historyRef.current;
   const touchHint = "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
   const closeSheet = () => setSheetOpen(false);
 
@@ -1002,6 +1335,52 @@ export default function App() {
           </p>
         </div>
         <div className="head-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            onClick={undo}
+            disabled={undoCount === 0}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 14L4 9l5-5" />
+              <path d="M4 9h9a6 6 0 0 1 0 12H9" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+            onClick={redo}
+            disabled={redoCount === 0}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M15 14l5-5-5-5" />
+              <path d="M20 9h-9a6 6 0 0 0 0 12h4" />
+            </svg>
+          </button>
           <button
             type="button"
             className="theme-toggle"
@@ -1129,6 +1508,52 @@ export default function App() {
           <p className="note" title={image.name}>
             {image.name}
           </p>
+
+          <div className="grp">
+            <label className="lab" htmlFor="toneBright">
+              Brightness: <span>{tone.brightness}%</span>
+            </label>
+            <input
+              id="toneBright"
+              type="range"
+              min="50"
+              max="150"
+              value={tone.brightness}
+              aria-valuetext={`${tone.brightness} percent`}
+              onChange={(event) => setTone({ brightness: Number(event.target.value) })}
+            />
+            <label className="lab" htmlFor="toneContrast" style={{ marginTop: "0.3rem" }}>
+              Contrast: <span>{tone.contrast}%</span>
+            </label>
+            <input
+              id="toneContrast"
+              type="range"
+              min="50"
+              max="150"
+              value={tone.contrast}
+              aria-valuetext={`${tone.contrast} percent`}
+              onChange={(event) => setTone({ contrast: Number(event.target.value) })}
+            />
+            <label className="lab" htmlFor="toneSaturation" style={{ marginTop: "0.3rem" }}>
+              Saturation: <span>{tone.saturation}%</span>
+            </label>
+            <input
+              id="toneSaturation"
+              type="range"
+              min="0"
+              max="200"
+              value={tone.saturation}
+              aria-valuetext={`${tone.saturation} percent`}
+              onChange={(event) => setTone({ saturation: Number(event.target.value) })}
+            />
+            <button
+              className="btn ghost mini"
+              type="button"
+              onClick={() => commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE } }))}
+            >
+              Reset Photo Tone
+            </button>
+          </div>
         </Group>
 
         <Group
@@ -1357,12 +1782,38 @@ export default function App() {
                 key={shape.label}
                 type="button"
                 aria-pressed={stamp.shape === shape.value}
-                onClick={() => commit({ shape: shape.value })}
+                onClick={() => {
+                  commit({ shape: shape.value });
+                  setRatio(null);
+                }}
               >
                 {shape.label}
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="grp">
+          <span className="lab">Cut Window Ratio</span>
+          <div className="seg" role="group" aria-label="Cut window ratio lock">
+            {RATIOS.map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                aria-pressed={ratio === option.value}
+                onClick={() => {
+                  setRatio(option.value);
+                  if (option.value) commit({ shape: option.value });
+                }}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            Drag a corner grip on the photo to resize the cut window. A locked ratio holds its
+            proportions; the aspect buttons above unlock it.
+          </p>
         </div>
 
         <div className="grp">
@@ -1711,10 +2162,26 @@ export default function App() {
             }
           />
 
+          <label className="lab" htmlFor="sheetBleed">
+            Bleed: <span>{sheetOpts.bleed} mm</span>
+          </label>
+          <input
+            id="sheetBleed"
+            type="range"
+            min="0"
+            max="3"
+            step="0.5"
+            value={sheetOpts.bleed}
+            aria-valuetext={`${sheetOpts.bleed} millimetres of bleed`}
+            onChange={(event) =>
+              setSheetOpts((opts) => ({ ...opts, bleed: Number(event.target.value) }))
+            }
+          />
+
           <p className="hint">
             {sheetPlanNow.label} · 300 dpi · {sheetPlanNow.cols} × {sheetPlanNow.rows} ={" "}
             {sheetPlanNow.count} tiles · {sheetPlanNow.tileMm} × {sheetPlanNow.tileMmH} mm · cut
-            marks
+            marks{sheetOpts.bleed > 0 ? ` · ${sheetOpts.bleed} mm bleed` : ""}
           </p>
           {sheetPlanNow.clamped && (
             <p className="hint warn">
@@ -1771,6 +2238,29 @@ export default function App() {
             <p className="hint">Saved looks appear here and survive a refresh.</p>
           )}
 
+          <input
+            ref={presetFileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(event) => {
+              importPresets(event.target.files[0]);
+              event.target.value = "";
+            }}
+          />
+          <div className="row">
+            <button className="btn ghost mini" type="button" onClick={exportPresets}>
+              Export File
+            </button>
+            <button
+              className="btn ghost mini"
+              type="button"
+              onClick={() => presetFileRef.current?.click()}
+            >
+              Import File
+            </button>
+          </div>
+
           <div className="row">
             <button
               className="btn ghost mini"
@@ -1792,6 +2282,31 @@ export default function App() {
               Reset All
             </button>
           </div>
+
+          {historySteps.length > 0 ? (
+            <div className="hist-list">
+              {historySteps
+                .slice(-5)
+                .reverse()
+                .map((step, offset) => {
+                  const index = historySteps.length - 1 - offset;
+                  return (
+                    <button
+                      key={`${index}-${step.label}`}
+                      type="button"
+                      className="hist-item"
+                      onClick={() => jumpTo(index)}
+                      title={`Go back to before “${step.label}”`}
+                    >
+                      <span>{step.label}</span>
+                      <span className="hist-n">{index + 1}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          ) : (
+            <p className="hint">Edits show up here, newest first.</p>
+          )}
 
           <button className="btn ghost mini" type="button" onClick={shareLook}>
             Copy Share Link

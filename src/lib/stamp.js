@@ -3,6 +3,8 @@ export const CANVAS_H = 1350;
 
 export const DEFAULT_FRAME = { zoom: 1, rotate: 0, flipX: false };
 
+export const DEFAULT_TONE = { brightness: 100, contrast: 100, saturation: 100 };
+
 export const DEFAULT_STATE = {
   shape: 0.75,
   size: 0.42,
@@ -13,6 +15,7 @@ export const DEFAULT_STATE = {
   cx: 0.5,
   cy: 0.5,
   frame: { ...DEFAULT_FRAME },
+  tone: { ...DEFAULT_TONE },
   postmarks: [],
 };
 
@@ -138,6 +141,26 @@ export function clampCenter(state, px, py) {
 }
 
 /* ------------------------------------------------------------------- path -- */
+
+/* corner grips in canvas space, matching what the preview paints */
+export function cutHandles(state) {
+  const g = geometry(state);
+  const rad = (state.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const x0 = g.hx - g.sw / 2;
+  const y0 = g.hy - g.sh / 2;
+  return [
+    [x0, y0],
+    [x0 + g.sw, y0],
+    [x0 + g.sw, y0 + g.sh],
+    [x0, y0 + g.sh],
+  ].map(([x, y]) => {
+    const dx = x - g.hx;
+    const dy = y - g.hy;
+    return { x: g.hx + dx * cos - dy * sin, y: g.hy + dx * sin + dy * cos };
+  });
+}
 
 export function stampPath(x, y, w, h, r) {
   const p = new Path2D();
@@ -301,6 +324,19 @@ function drawPostmark(ctx, pm, W, H, { selected = false } = {}) {
 
 /* ------------------------------------------------------------------ photo -- */
 
+/* an empty string means "draw the photo untouched", which skips the filter pass */
+function toneFilter(tone) {
+  if (!tone) return "";
+  const parts = [];
+  const brightness = tone.brightness ?? 100;
+  const contrast = tone.contrast ?? 100;
+  const saturation = tone.saturation ?? 100;
+  if (brightness !== 100) parts.push(`brightness(${brightness}%)`);
+  if (contrast !== 100) parts.push(`contrast(${contrast}%)`);
+  if (saturation !== 100) parts.push(`saturate(${saturation}%)`);
+  return parts.join(" ");
+}
+
 function drawPhoto(ctx, image, shiftX, shiftY, state) {
   if (!image) return;
   const iw = image.naturalWidth || image.width;
@@ -317,8 +353,10 @@ function drawPhoto(ctx, image, shiftX, shiftY, state) {
   const needW = CANVAS_W * cos + CANVAS_H * sin;
   const needH = CANVAS_W * sin + CANVAS_H * cos;
   const s = Math.max(needW / iw, needH / ih) * zoom;
+  const filter = toneFilter(state.tone);
 
   ctx.save();
+  if (filter) ctx.filter = filter;
   ctx.translate(shiftX + CANVAS_W / 2, shiftY + CANVAS_H / 2);
   ctx.rotate(rad);
   ctx.scale(frame.flipX ? -1 : 1, 1);
@@ -328,7 +366,34 @@ function drawPhoto(ctx, image, shiftX, shiftY, state) {
 
 /* ------------------------------------------------------------------ draw --- */
 
-function paintPhoto(ctx, state, image) {
+/* corner grips for the cut window: preview only, never in an export */
+function drawHandles(ctx, x, y, w, h, W) {
+  const s = Math.max(9, Math.round(W * 0.018));
+  const radius = s * 0.32;
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.5)";
+  ctx.shadowBlur = s * 0.9;
+  ctx.fillStyle = "#f8fbfa";
+  ctx.strokeStyle = "rgba(18, 28, 26, .8)";
+  ctx.lineWidth = Math.max(1.5, s * 0.15);
+  for (const [cx, cy] of [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ]) {
+    const left = cx - s / 2;
+    const top = cy - s / 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(left, top, s, s, radius);
+    else ctx.rect(left, top, s, s);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function paintPhoto(ctx, state, image, { showHandles = false } = {}) {
   const g = geometry(state);
   const { W, sw, sh, r } = g;
   const angleRad = (state.rotation * Math.PI) / 180;
@@ -357,6 +422,8 @@ function paintPhoto(ctx, state, image) {
   big.addPath(hole);
   ctx.fill(big, "evenodd");
   ctx.restore();
+
+  if (showHandles) drawHandles(ctx, hx0, hy0, sw, sh, W);
 
   ctx.restore();
 }
@@ -403,8 +470,15 @@ function paintStamp(ctx, state, image, { selectedId = null } = {}) {
   ctx.restore();
 }
 
-export function renderStamp({ photoCtx, stampCtx, state, image, selectedId = null }) {
-  if (photoCtx) paintPhoto(photoCtx, state, image);
+export function renderStamp({
+  photoCtx,
+  stampCtx,
+  state,
+  image,
+  selectedId = null,
+  showHandles = false,
+}) {
+  if (photoCtx) paintPhoto(photoCtx, state, image, { showHandles });
   if (stampCtx) paintStamp(stampCtx, state, image, { selectedId });
 }
 
@@ -474,18 +548,31 @@ export function pieceBounds(state, { includePostmarks = false } = {}) {
   return { x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
 }
 
-export function renderExportCanvas({ state, image, kind = "stamp", trim = true, scale = 1 }) {
+export function renderExportCanvas({
+  state,
+  image,
+  kind = "stamp",
+  trim = true,
+  scale = 1,
+  bleedPx = 0,
+}) {
   const includePostmarks = kind === "stamp";
   const bounds = trim
     ? pieceBounds(state, { includePostmarks })
     : { x: 0, y: 0, w: CANVAS_W, h: CANVAS_H };
+  const bleed = Math.max(0, Math.round(bleedPx));
 
   const out = document.createElement("canvas");
-  out.width = Math.max(1, Math.round(bounds.w * scale));
-  out.height = Math.max(1, Math.round(bounds.h * scale));
+  out.width = Math.max(1, Math.round(bounds.w * scale) + bleed * 2);
+  out.height = Math.max(1, Math.round(bounds.h * scale) + bleed * 2);
 
   const ctx = out.getContext("2d");
-  ctx.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
+  /* the bleed ring repeats the paper tint, so a cut line can drift without white */
+  if (bleed && state.bg === "paper") {
+    ctx.fillStyle = state.paper;
+    ctx.fillRect(0, 0, out.width, out.height);
+  }
+  ctx.setTransform(scale, 0, 0, scale, -bounds.x * scale + bleed, -bounds.y * scale + bleed);
 
   if (kind === "stamp") paintStamp(ctx, state, image);
   else paintPhoto(ctx, state, image);
@@ -582,13 +669,16 @@ function drawCutMarks(ctx, x, y, w, h, gap) {
   ctx.restore();
 }
 
-export function renderSheet({ state, image, page = "a4", mm = 40 }) {
+export function renderSheet({ state, image, page = "a4", mm = 40, bleedMm = 0 }) {
   const bounds = pieceBounds(state, { includePostmarks: true });
   const plan = sheetPlan({
     page,
     mm,
     aspect: bounds.h / Math.max(1, bounds.w),
   });
+  /* more bleed than half the gap would make neighbouring tiles overlap */
+  const bleed = Math.min(Math.max(0, bleedMm), SHEET_GAP_MM / 2);
+  const bleedPx = bleed ? mmToPx(bleed) : 0;
 
   const out = document.createElement("canvas");
   out.width = plan.pageW;
@@ -605,6 +695,7 @@ export function renderSheet({ state, image, page = "a4", mm = 40 }) {
     kind: "stamp",
     trim: true,
     scale: plan.tileW / Math.max(1, bounds.w),
+    bleedPx,
   });
 
   const stepX = plan.tileW + plan.gapPx;
@@ -614,10 +705,11 @@ export function renderSheet({ state, image, page = "a4", mm = 40 }) {
     for (let col = 0; col < plan.cols; col++) {
       const x = plan.x0 + col * stepX;
       const y = plan.y0 + row * stepY;
-      ctx.drawImage(tile, x, y, plan.tileW, plan.tileH);
+      /* the tile is drawn larger than the trim box so the bleed shows past it */
+      ctx.drawImage(tile, x - bleedPx, y - bleedPx, plan.tileW + bleedPx * 2, plan.tileH + bleedPx * 2);
       drawCutMarks(ctx, x, y, plan.tileW, plan.tileH, plan.gapPx);
     }
   }
 
-  return { canvas: out, plan };
+  return { canvas: out, plan: { ...plan, bleedMm: +bleed.toFixed(1) } };
 }

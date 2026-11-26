@@ -130,7 +130,7 @@ async function preparePhoto(file) {
 
   const long = Math.max(bitmap.width || 0, bitmap.height || 0);
   if (!long) return null;
-  if (long <= MAX_PHOTO_PX) return { el: bitmap, blob: file };
+  if (long <= MAX_PHOTO_PX) return { el: bitmap, blob: file, file, downscaled: false };
 
   const fit = MAX_PHOTO_PX / long;
   const w = Math.max(1, Math.round(bitmap.width * fit));
@@ -149,7 +149,7 @@ async function preparePhoto(file) {
     copy.getContext("2d").drawImage(small, 0, 0);
     const blob = await canvasBlob(copy);
     bitmap.close?.();
-    return { el: small, blob: blob || file };
+    return { el: small, blob: blob || file, file, downscaled: true };
   } catch {
     /* resize options are newer than the API itself: fall through to a canvas */
   }
@@ -162,7 +162,7 @@ async function preparePhoto(file) {
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close?.();
   const blob = await canvasBlob(canvas);
-  return { el: canvas, blob: blob || file };
+  return { el: canvas, blob: blob || file, file, downscaled: true };
 }
 
 /* a collapsible chapter of the controls panel */
@@ -268,6 +268,8 @@ export default function App() {
   const [image, setImage] = useState(() => ({
     el: createSampleImage(),
     name: SAMPLE_NOTE,
+    /* the untouched upload, kept for high-resolution exports */
+    file: null,
   }));
   const [presets, setPresets] = useState(() => loadPresets());
   const [presetName, setPresetName] = useState("");
@@ -308,6 +310,7 @@ export default function App() {
   const stampRefState = useRef(stamp);
   const ratioRef = useRef(ratio);
   const presetFileRef = useRef(null);
+  const exportImageRef = useRef({ file: null, el: null });
   const historyRef = useRef([]);
   const redoRef = useRef([]);
   const lastChangeRef = useRef(0);
@@ -502,7 +505,8 @@ export default function App() {
                   img.src = url;
                 });
           if (!alive) return;
-          setImage({ el, name: record.name || "Restored photo" });
+          /* only the downscaled copy is stored, so reloads export from it */
+          setImage({ el, name: record.name || "Restored photo", file: null });
         } catch {
           /* a stale record falls back to the sample rather than blocking boot */
         }
@@ -520,7 +524,8 @@ export default function App() {
     let alive = true;
     const img = new Image();
     img.onload = () => {
-      if (alive && imageNameRef.current === SAMPLE_NOTE) setImage({ el: img, name: SAMPLE_NOTE });
+      if (alive && imageNameRef.current === SAMPLE_NOTE)
+        setImage({ el: img, name: SAMPLE_NOTE, file: null });
     };
     img.src = `${import.meta.env.BASE_URL}sample.jpg`;
     return () => {
@@ -697,7 +702,7 @@ export default function App() {
       reader.onload = () => {
         const img = new Image();
         img.onload = () => {
-          setImage({ el: img, name: file.name });
+          setImage({ el: img, name: file.name, file });
           savePhoto(file, file.name);
           notifyUpload("Photo loaded — drag the preview to frame the cutout.");
         };
@@ -717,7 +722,7 @@ export default function App() {
           fallback();
           return;
         }
-        setImage({ el: prepared.el, name: file.name });
+        setImage({ el: prepared.el, name: file.name, file: prepared.file });
         savePhoto(prepared.blob, file.name);
         notifyUpload(
           heavy
@@ -1156,30 +1161,53 @@ export default function App() {
   const printHeightMm = (exportOpts.mm * frameBounds.h) / Math.max(1, frameBounds.w);
   const printCapped = exportOpts.print && wantedScale > exportScale + 0.001;
 
-  const buildCanvas = (kind) =>
+  /*
+   * The preview draws the 2000 px copy, but an export must not upscale it: the
+   * original upload is decoded on demand and cached. Only the downscaled copy
+   * is kept between visits, so after a reload exports fall back to it.
+   */
+  const exportImage = async () => {
+    const file = image.file;
+    if (!file || typeof createImageBitmap !== "function") return image.el;
+    const cache = exportImageRef.current;
+    if (cache.file === file) return cache.el;
+    try {
+      const el = await createImageBitmap(file);
+      if (cache.file && cache.file !== file) cache.el?.close?.();
+      exportImageRef.current = { file, el };
+      return el;
+    } catch {
+      return image.el;
+    }
+  };
+
+  const buildCanvas = async (kind) =>
     renderExportCanvas({
       state: stamp,
-      image: image.el,
+      image: await exportImage(),
       kind,
       trim: exportOpts.trim,
       scale: exportScale,
     });
 
   const downloadStamp = async () => {
-    const saved = await saveCanvas(buildCanvas("stamp"), `${baseName()}-stamp.png`);
+    const saved = await saveCanvas(await buildCanvas("stamp"), `${baseName()}-stamp.png`);
     if (saved) showToast(`Saved ${exportSides.w} × ${exportSides.h} px PNG.`);
   };
 
   const downloadPhoto = async () => {
-    const saved = await saveCanvas(buildCanvas("photo"), `${baseName()}-cutout.png`);
+    const saved = await saveCanvas(await buildCanvas("photo"), `${baseName()}-cutout.png`);
     if (saved) showToast("Saved the photo cutout PNG.");
   };
 
   const downloadBoth = async () => {
-    const stampSaved = await saveCanvas(buildCanvas("stamp"), `${baseName()}-stamp.png`);
+    const stampSaved = await saveCanvas(await buildCanvas("stamp"), `${baseName()}-stamp.png`);
     /* a beat between the two files keeps browsers from dropping the second */
     await new Promise((resolve) => window.setTimeout(resolve, 400));
-    const photoSaved = await saveCanvas(buildCanvas("photo"), `${baseName()}-cutout.png`);
+    const photoSaved = await saveCanvas(
+      await buildCanvas("photo"),
+      `${baseName()}-cutout.png`,
+    );
     const both = stampSaved && photoSaved;
     showToast(
       both
@@ -1192,7 +1220,7 @@ export default function App() {
   const downloadSheet = async () => {
     const { canvas, plan } = renderSheet({
       state: stamp,
-      image: image.el,
+      image: await exportImage(),
       page: sheetOpts.page,
       mm: sheetOpts.mm,
       bleedMm: sheetOpts.bleed,
@@ -1210,7 +1238,8 @@ export default function App() {
       if (!navigator.clipboard?.write || typeof window.ClipboardItem === "undefined") {
         throw new Error("unsupported");
       }
-      const blob = await new Promise((resolve) => buildCanvas("stamp").toBlob(resolve, "image/png"));
+      const canvas = await buildCanvas("stamp");
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("empty");
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       showToast("Stamp copied — paste it anywhere.");

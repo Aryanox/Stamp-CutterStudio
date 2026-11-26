@@ -1417,296 +1417,296 @@ export default function App() {
    * only skipped unrelated updates and could silently freeze a missed field.
    */
   const panel = (
-<section className={canvasClass("panel", sheetOpen && "open")} aria-label="Controls">
-        <div className="sheet-head">
-          <span>Controls</span>
-          <button type="button" aria-label="Close controls" onClick={closeSheet}>
-            ×
+    <section className={canvasClass("panel", sheetOpen && "open")} aria-label="Controls">
+      <div className="sheet-head">
+        <span>Controls</span>
+        <button type="button" aria-label="Close controls" onClick={closeSheet}>
+          ×
+        </button>
+      </div>
+
+      <Group
+        id="photo"
+        title="Photo"
+        open={openGroups.photo}
+        onToggle={() => toggleGroup("photo")}
+      >
+        <input
+          ref={fileRef}
+          id="file"
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={onFileChange}
+        />
+        <button className="btn" type="button" onClick={() => fileRef.current?.click()}>
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          Upload Custom Photo
+        </button>
+        <p className="note" title={image.name}>
+          {image.name}
+        </p>
+
+        <div className="grp">
+          <label className="lab" htmlFor="toneBright">
+            Brightness: <span>{tone.brightness}%</span>
+          </label>
+          <input
+            id="toneBright"
+            type="range"
+            min="50"
+            max="150"
+            value={tone.brightness}
+            aria-valuetext={`${tone.brightness} percent`}
+            onChange={(event) => setTone({ brightness: Number(event.target.value) })}
+          />
+          <label className="lab" htmlFor="toneContrast" style={{ marginTop: "0.3rem" }}>
+            Contrast: <span>{tone.contrast}%</span>
+          </label>
+          <input
+            id="toneContrast"
+            type="range"
+            min="50"
+            max="150"
+            value={tone.contrast}
+            aria-valuetext={`${tone.contrast} percent`}
+            onChange={(event) => setTone({ contrast: Number(event.target.value) })}
+          />
+          <label className="lab" htmlFor="toneSaturation" style={{ marginTop: "0.3rem" }}>
+            Saturation: <span>{tone.saturation}%</span>
+          </label>
+          <input
+            id="toneSaturation"
+            type="range"
+            min="0"
+            max="200"
+            value={tone.saturation}
+            aria-valuetext={`${tone.saturation} percent`}
+            onChange={(event) => setTone({ saturation: Number(event.target.value) })}
+          />
+          <button
+            className="btn ghost mini"
+            type="button"
+            onClick={() => commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE } }))}
+          >
+            Reset Photo Tone
           </button>
         </div>
+      </Group>
 
-        <Group
-          id="photo"
-          title="Photo"
-          open={openGroups.photo}
-          onToggle={() => toggleGroup("photo")}
-        >
-          <input
-            ref={fileRef}
-            id="file"
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={onFileChange}
-          />
-          <button className="btn" type="button" onClick={() => fileRef.current?.click()}>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
-            </svg>
-            Upload Custom Photo
-          </button>
-          <p className="note" title={image.name}>
-            {image.name}
-          </p>
+      <Group
+        id="postmark"
+        title="Postmark"
+        meta={stamp.postmarks.length ? `${stamp.postmarks.length} placed` : "none"}
+        open={openGroups.postmark}
+        onToggle={() => toggleGroup("postmark")}
+      >
+        <button className="btn ghost" type="button" onClick={addPostmark}>
+          + Add Postmark
+        </button>
 
-          <div className="grp">
-            <label className="lab" htmlFor="toneBright">
-              Brightness: <span>{tone.brightness}%</span>
-            </label>
-            <input
-              id="toneBright"
-              type="range"
-              min="50"
-              max="150"
-              value={tone.brightness}
-              aria-valuetext={`${tone.brightness} percent`}
-              onChange={(event) => setTone({ brightness: Number(event.target.value) })}
-            />
-            <label className="lab" htmlFor="toneContrast" style={{ marginTop: "0.3rem" }}>
-              Contrast: <span>{tone.contrast}%</span>
-            </label>
-            <input
-              id="toneContrast"
-              type="range"
-              min="50"
-              max="150"
-              value={tone.contrast}
-              aria-valuetext={`${tone.contrast} percent`}
-              onChange={(event) => setTone({ contrast: Number(event.target.value) })}
-            />
-            <label className="lab" htmlFor="toneSaturation" style={{ marginTop: "0.3rem" }}>
-              Saturation: <span>{tone.saturation}%</span>
-            </label>
-            <input
-              id="toneSaturation"
-              type="range"
-              min="0"
-              max="200"
-              value={tone.saturation}
-              aria-valuetext={`${tone.saturation} percent`}
-              onChange={(event) => setTone({ saturation: Number(event.target.value) })}
-            />
-            <button
-              className="btn ghost mini"
-              type="button"
-              onClick={() => commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE } }))}
-            >
-              Reset Photo Tone
-            </button>
+        {stamp.postmarks.length > 0 && (
+          <div className="pm-list">
+            {stamp.postmarks.map((pm, index) => (
+              <div className="pm-item" key={pm.id} aria-pressed={pm.id === selectedPostmark}>
+                <span className="dot" style={{ background: pm.color }} />
+                <button
+                  type="button"
+                  className="pm-name"
+                  onClick={() => setSelectedPostmark(pm.id)}
+                >
+                  {pm.top?.trim() || pm.line1?.trim() || `Postmark ${index + 1}`}
+                </button>
+                <button
+                  type="button"
+                  className="pm-del"
+                  aria-label={`Remove postmark ${index + 1}`}
+                  onClick={() => removePostmark(pm.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
           </div>
-        </Group>
+        )}
 
-        <Group
-          id="postmark"
-          title="Postmark"
-          meta={stamp.postmarks.length ? `${stamp.postmarks.length} placed` : "none"}
-          open={openGroups.postmark}
-          onToggle={() => toggleGroup("postmark")}
-        >
-          <button className="btn ghost" type="button" onClick={addPostmark}>
-            + Add Postmark
-          </button>
-
-          {stamp.postmarks.length > 0 && (
-            <div className="pm-list">
-              {stamp.postmarks.map((pm, index) => (
-                <div className="pm-item" key={pm.id} aria-pressed={pm.id === selectedPostmark}>
-                  <span className="dot" style={{ background: pm.color }} />
-                  <button
-                    type="button"
-                    className="pm-name"
-                    onClick={() => setSelectedPostmark(pm.id)}
-                  >
-                    {pm.top?.trim() || pm.line1?.trim() || `Postmark ${index + 1}`}
-                  </button>
-                  <button
-                    type="button"
-                    className="pm-del"
-                    aria-label={`Remove postmark ${index + 1}`}
-                    onClick={() => removePostmark(pm.id)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
+        {activePostmark && (
+          <>
+            <div className="field-grid">
+              <input
+                className="text-input"
+                aria-label="Postmark top arc text"
+                placeholder="Arc top text"
+                value={activePostmark.top}
+                onChange={(event) =>
+                  updatePostmark(activePostmark.id, { top: event.target.value }, { coalesce: true })
+                }
+              />
+              <input
+                className="text-input"
+                aria-label="Postmark bottom arc text"
+                placeholder="Arc bottom text"
+                value={activePostmark.bottom}
+                onChange={(event) =>
+                  updatePostmark(
+                    activePostmark.id,
+                    { bottom: event.target.value },
+                    { coalesce: true },
+                  )
+                }
+              />
+              <input
+                className="text-input"
+                aria-label="Postmark centre line one"
+                placeholder="Centre line 1"
+                value={activePostmark.line1}
+                onChange={(event) =>
+                  updatePostmark(
+                    activePostmark.id,
+                    { line1: event.target.value },
+                    { coalesce: true },
+                  )
+                }
+              />
+              <input
+                className="text-input"
+                aria-label="Postmark centre line two"
+                placeholder="Centre line 2"
+                value={activePostmark.line2}
+                onChange={(event) =>
+                  updatePostmark(
+                    activePostmark.id,
+                    { line2: event.target.value },
+                    { coalesce: true },
+                  )
+                }
+              />
             </div>
-          )}
 
-          {activePostmark && (
-            <>
-              <div className="field-grid">
-                <input
-                  className="text-input"
-                  aria-label="Postmark top arc text"
-                  placeholder="Arc top text"
-                  value={activePostmark.top}
-                  onChange={(event) =>
-                    updatePostmark(activePostmark.id, { top: event.target.value }, { coalesce: true })
-                  }
-                />
-                <input
-                  className="text-input"
-                  aria-label="Postmark bottom arc text"
-                  placeholder="Arc bottom text"
-                  value={activePostmark.bottom}
-                  onChange={(event) =>
-                    updatePostmark(
-                      activePostmark.id,
-                      { bottom: event.target.value },
-                      { coalesce: true },
-                    )
-                  }
-                />
-                <input
-                  className="text-input"
-                  aria-label="Postmark centre line one"
-                  placeholder="Centre line 1"
-                  value={activePostmark.line1}
-                  onChange={(event) =>
-                    updatePostmark(
-                      activePostmark.id,
-                      { line1: event.target.value },
-                      { coalesce: true },
-                    )
-                  }
-                />
-                <input
-                  className="text-input"
-                  aria-label="Postmark centre line two"
-                  placeholder="Centre line 2"
-                  value={activePostmark.line2}
-                  onChange={(event) =>
-                    updatePostmark(
-                      activePostmark.id,
-                      { line2: event.target.value },
-                      { coalesce: true },
-                    )
-                  }
-                />
-              </div>
-
-              <div className="sw" role="group" aria-label="Postmark ink colour">
-                {POSTMARK_INKS.map((ink) => (
-                  <button
-                    key={ink}
-                    type="button"
-                    aria-label={`Ink ${ink}`}
-                    title={`Ink ${ink}`}
-                    aria-pressed={activePostmark.color === ink}
-                    style={{ background: ink }}
-                    onClick={() => updatePostmark(activePostmark.id, { color: ink })}
-                  />
-                ))}
-                <input
-                  type="color"
-                  className="ink-picker"
-                  aria-label="Custom ink colour"
-                  title="Custom ink colour"
-                  value={activePostmark.color}
-                  onChange={(event) =>
-                    updatePostmark(
-                      activePostmark.id,
-                      { color: event.target.value },
-                      { coalesce: true },
-                    )
-                  }
-                />
-              </div>
-
-              <div className="row">
+            <div className="sw" role="group" aria-label="Postmark ink colour">
+              {POSTMARK_INKS.map((ink) => (
                 <button
-                  className="btn ghost mini"
+                  key={ink}
                   type="button"
-                  aria-pressed={!!activePostmark.bars}
-                  onClick={() =>
-                    updatePostmark(activePostmark.id, { bars: !activePostmark.bars })
-                  }
-                >
-                  Killer Bars
-                </button>
-                <button
-                  className="btn ghost mini"
-                  type="button"
-                  onClick={() => duplicatePostmark(activePostmark)}
-                >
-                  Duplicate
-                </button>
-              </div>
-
-              <label className="lab" htmlFor="pmOpacity">
-                Ink Opacity: <span>{Math.round(activePostmark.opacity * 100)}%</span>
-              </label>
+                  aria-label={`Ink ${ink}`}
+                  title={`Ink ${ink}`}
+                  aria-pressed={activePostmark.color === ink}
+                  style={{ background: ink }}
+                  onClick={() => updatePostmark(activePostmark.id, { color: ink })}
+                />
+              ))}
               <input
-                id="pmOpacity"
-                type="range"
-                min="10"
-                max="100"
-                value={Math.round(activePostmark.opacity * 100)}
-                aria-valuetext={`${Math.round(activePostmark.opacity * 100)} percent`}
+                type="color"
+                className="ink-picker"
+                aria-label="Custom ink colour"
+                title="Custom ink colour"
+                value={activePostmark.color}
                 onChange={(event) =>
                   updatePostmark(
                     activePostmark.id,
-                    { opacity: Number(event.target.value) / 100 },
+                    { color: event.target.value },
                     { coalesce: true },
                   )
                 }
               />
+            </div>
 
-              <label className="lab" htmlFor="pmScale">
-                Mark Size: <span>{activePostmark.scale.toFixed(2)}×</span>
-              </label>
-              <input
-                id="pmScale"
-                type="range"
-                min="40"
-                max="220"
-                value={Math.round(activePostmark.scale * 100)}
-                aria-valuetext={`${activePostmark.scale.toFixed(2)} times`}
-                onChange={(event) =>
-                  updatePostmark(
-                    activePostmark.id,
-                    { scale: Number(event.target.value) / 100 },
-                    { coalesce: true },
-                  )
+            <div className="row">
+              <button
+                className="btn ghost mini"
+                type="button"
+                aria-pressed={!!activePostmark.bars}
+                onClick={() =>
+                  updatePostmark(activePostmark.id, { bars: !activePostmark.bars })
                 }
-              />
+              >
+                Killer Bars
+              </button>
+              <button
+                className="btn ghost mini"
+                type="button"
+                onClick={() => duplicatePostmark(activePostmark)}
+              >
+                Duplicate
+              </button>
+            </div>
 
-              <label className="lab" htmlFor="pmRotation">
-                Mark Rotation: <span>{activePostmark.rotation}°</span>
-              </label>
-              <input
-                id="pmRotation"
-                type="range"
-                min="-180"
-                max="180"
-                value={activePostmark.rotation}
-                aria-valuetext={`${activePostmark.rotation} degrees`}
-                onChange={(event) =>
-                  updatePostmark(
-                    activePostmark.id,
-                    { rotation: Number(event.target.value) },
-                    { coalesce: true },
-                  )
-                }
-              />
+            <label className="lab" htmlFor="pmOpacity">
+              Ink Opacity: <span>{Math.round(activePostmark.opacity * 100)}%</span>
+            </label>
+            <input
+              id="pmOpacity"
+              type="range"
+              min="10"
+              max="100"
+              value={Math.round(activePostmark.opacity * 100)}
+              aria-valuetext={`${Math.round(activePostmark.opacity * 100)} percent`}
+              onChange={(event) =>
+                updatePostmark(
+                  activePostmark.id,
+                  { opacity: Number(event.target.value) / 100 },
+                  { coalesce: true },
+                )
+              }
+            />
 
-              <p className="hint">Drag the mark on the isolated stamp to place it.</p>
-            </>
-          )}
-        </Group>
+            <label className="lab" htmlFor="pmScale">
+              Mark Size: <span>{activePostmark.scale.toFixed(2)}×</span>
+            </label>
+            <input
+              id="pmScale"
+              type="range"
+              min="40"
+              max="220"
+              value={Math.round(activePostmark.scale * 100)}
+              aria-valuetext={`${activePostmark.scale.toFixed(2)} times`}
+              onChange={(event) =>
+                updatePostmark(
+                  activePostmark.id,
+                  { scale: Number(event.target.value) / 100 },
+                  { coalesce: true },
+                )
+              }
+            />
 
-        <Group id="stamp" title="Stamp" open={openGroups.stamp} onToggle={() => toggleGroup("stamp")}>
+            <label className="lab" htmlFor="pmRotation">
+              Mark Rotation: <span>{activePostmark.rotation}°</span>
+            </label>
+            <input
+              id="pmRotation"
+              type="range"
+              min="-180"
+              max="180"
+              value={activePostmark.rotation}
+              aria-valuetext={`${activePostmark.rotation} degrees`}
+              onChange={(event) =>
+                updatePostmark(
+                  activePostmark.id,
+                  { rotation: Number(event.target.value) },
+                  { coalesce: true },
+                )
+              }
+            />
+
+            <p className="hint">Drag the mark on the isolated stamp to place it.</p>
+          </>
+        )}
+      </Group>
+
+      <Group id="stamp" title="Stamp" open={openGroups.stamp} onToggle={() => toggleGroup("stamp")}>
 
         <div className="grp">
           <label className="lab" htmlFor="rot">
@@ -1936,338 +1936,338 @@ export default function App() {
             ))}
           </div>
         </div>
-        </Group>
+      </Group>
 
-        <Group
-          id="export"
-          title="Export"
-          open={openGroups.export}
-          onToggle={() => toggleGroup("export")}
-        >
-          <div className="seg" role="group" aria-label="Crop">
-            <button
-              type="button"
-              aria-pressed={exportOpts.trim}
-              onClick={() => setExportOpts((opts) => ({ ...opts, trim: true }))}
-            >
-              Trim to stamp
-            </button>
-            <button
-              type="button"
-              aria-pressed={!exportOpts.trim}
-              onClick={() => setExportOpts((opts) => ({ ...opts, trim: false }))}
-            >
-              Full frame
-            </button>
-          </div>
+      <Group
+        id="export"
+        title="Export"
+        open={openGroups.export}
+        onToggle={() => toggleGroup("export")}
+      >
+        <div className="seg" role="group" aria-label="Crop">
+          <button
+            type="button"
+            aria-pressed={exportOpts.trim}
+            onClick={() => setExportOpts((opts) => ({ ...opts, trim: true }))}
+          >
+            Trim to stamp
+          </button>
+          <button
+            type="button"
+            aria-pressed={!exportOpts.trim}
+            onClick={() => setExportOpts((opts) => ({ ...opts, trim: false }))}
+          >
+            Full frame
+          </button>
+        </div>
 
-          <div className="seg" role="group" aria-label="Sizing">
-            <button
-              type="button"
-              aria-pressed={!exportOpts.print}
-              onClick={() => setExportOpts((opts) => ({ ...opts, print: false }))}
-            >
-              Pixels
-            </button>
-            <button
-              type="button"
-              aria-pressed={exportOpts.print}
-              onClick={() => setExportOpts((opts) => ({ ...opts, print: true }))}
-            >
-              Print size
-            </button>
-          </div>
+        <div className="seg" role="group" aria-label="Sizing">
+          <button
+            type="button"
+            aria-pressed={!exportOpts.print}
+            onClick={() => setExportOpts((opts) => ({ ...opts, print: false }))}
+          >
+            Pixels
+          </button>
+          <button
+            type="button"
+            aria-pressed={exportOpts.print}
+            onClick={() => setExportOpts((opts) => ({ ...opts, print: true }))}
+          >
+            Print size
+          </button>
+        </div>
 
-          {exportOpts.print ? (
-            <div className="field-grid">
-              <label className="field" htmlFor="mmWidth">
-                <span className="lab">Width (mm)</span>
-                <input
-                  id="mmWidth"
-                  className="text-input"
-                  type="number"
-                  min="10"
-                  max="120"
-                  step="1"
-                  value={exportOpts.mm}
-                  onChange={(event) => {
-                    const mm = Number(event.target.value);
-                    if (!Number.isFinite(mm)) return;
-                    setExportOpts((opts) => ({ ...opts, mm: Math.min(120, Math.max(10, mm)) }));
-                  }}
-                />
-              </label>
-              <label className="field" htmlFor="dpi">
-                <span className="lab">DPI</span>
-                <select
-                  id="dpi"
-                  className="text-input"
-                  value={exportOpts.dpi}
-                  onChange={(event) =>
-                    setExportOpts((opts) => ({ ...opts, dpi: Number(event.target.value) }))
-                  }
-                >
-                  {DPIS.map((dpi) => (
-                    <option key={dpi} value={dpi}>
-                      {dpi}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          ) : (
-            <div className="seg" role="group" aria-label="Resolution">
-              {SCALES.map((scale) => (
-                <button
-                  key={scale}
-                  type="button"
-                  aria-pressed={exportOpts.scale === scale}
-                  onClick={() => setExportOpts((opts) => ({ ...opts, scale }))}
-                >
-                  {scale}×
-                </button>
-              ))}
-            </div>
-          )}
-
-          <p className="hint">
-            Stamp PNG: {exportSides.w} × {exportSides.h} px
-            {exportOpts.trim ? " (cropped)" : ""}
-            {exportOpts.print
-              ? ` · ${exportOpts.mm} × ${printHeightMm.toFixed(1)} mm at ${exportOpts.dpi} dpi`
-              : ""}
-          </p>
-          {printCapped && (
-            <p className="hint warn">
-              Capped at {MAX_EXPORT_PX} px — lower the width or DPI for the size you asked for.
-            </p>
-          )}
-
-          <div className="row export-actions">
-            <button className="btn" type="button" onClick={downloadStamp}>
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+        {exportOpts.print ? (
+          <div className="field-grid">
+            <label className="field" htmlFor="mmWidth">
+              <span className="lab">Width (mm)</span>
+              <input
+                id="mmWidth"
+                className="text-input"
+                type="number"
+                min="10"
+                max="120"
+                step="1"
+                value={exportOpts.mm}
+                onChange={(event) => {
+                  const mm = Number(event.target.value);
+                  if (!Number.isFinite(mm)) return;
+                  setExportOpts((opts) => ({ ...opts, mm: Math.min(120, Math.max(10, mm)) }));
+                }}
+              />
+            </label>
+            <label className="field" htmlFor="dpi">
+              <span className="lab">DPI</span>
+              <select
+                id="dpi"
+                className="text-input"
+                value={exportOpts.dpi}
+                onChange={(event) =>
+                  setExportOpts((opts) => ({ ...opts, dpi: Number(event.target.value) }))
+                }
               >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-              Download Stamp
-            </button>
-            <button className="btn ghost mini" type="button" onClick={copyStamp}>
-              Copy
-            </button>
+                {DPIS.map((dpi) => (
+                  <option key={dpi} value={dpi}>
+                    {dpi}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-          <button className="btn ghost" type="button" onClick={downloadPhoto}>
-            Download Photo Cutout
-          </button>
-          <button className="btn ghost" type="button" onClick={downloadBoth}>
-            Download Both
-          </button>
-        </Group>
-
-        <Group
-          id="sheet"
-          title="Print Sheet"
-          meta={`${sheetPlanNow.count} tiles`}
-          open={openGroups.sheet}
-          onToggle={() => toggleGroup("sheet")}
-        >
-          <div className="seg" role="group" aria-label="Sheet page size">
-            <button
-              type="button"
-              aria-pressed={sheetOpts.page === "a4"}
-              onClick={() => setSheetOpts((opts) => ({ ...opts, page: "a4" }))}
-            >
-              A4
-            </button>
-            <button
-              type="button"
-              aria-pressed={sheetOpts.page === "letter"}
-              onClick={() => setSheetOpts((opts) => ({ ...opts, page: "letter" }))}
-            >
-              Letter
-            </button>
+        ) : (
+          <div className="seg" role="group" aria-label="Resolution">
+            {SCALES.map((scale) => (
+              <button
+                key={scale}
+                type="button"
+                aria-pressed={exportOpts.scale === scale}
+                onClick={() => setExportOpts((opts) => ({ ...opts, scale }))}
+              >
+                {scale}×
+              </button>
+            ))}
           </div>
+        )}
 
-          <label className="lab" htmlFor="sheetMm">
-            Tile Width: <span>{sheetPlanNow.tileMm} mm</span>
-          </label>
-          <input
-            id="sheetMm"
-            type="range"
-            min="20"
-            max="90"
-            step="1"
-            value={sheetOpts.mm}
-            aria-valuetext={`${sheetPlanNow.tileMm} millimetres`}
-            onChange={(event) =>
-              setSheetOpts((opts) => ({ ...opts, mm: Number(event.target.value) }))
-            }
-          />
-
-          <label className="lab" htmlFor="sheetBleed">
-            Bleed: <span>{sheetOpts.bleed} mm</span>
-          </label>
-          <input
-            id="sheetBleed"
-            type="range"
-            min="0"
-            max="3"
-            step="0.5"
-            value={sheetOpts.bleed}
-            aria-valuetext={`${sheetOpts.bleed} millimetres of bleed`}
-            onChange={(event) =>
-              setSheetOpts((opts) => ({ ...opts, bleed: Number(event.target.value) }))
-            }
-          />
-
-          <p className="hint">
-            {sheetPlanNow.label} · 300 dpi · {sheetPlanNow.cols} × {sheetPlanNow.rows} ={" "}
-            {sheetPlanNow.count} tiles · {sheetPlanNow.tileMm} × {sheetPlanNow.tileMmH} mm · cut
-            marks{sheetOpts.bleed > 0 ? ` · ${sheetOpts.bleed} mm bleed` : ""}
+        <p className="hint">
+          Stamp PNG: {exportSides.w} × {exportSides.h} px
+          {exportOpts.trim ? " (cropped)" : ""}
+          {exportOpts.print
+            ? ` · ${exportOpts.mm} × ${printHeightMm.toFixed(1)} mm at ${exportOpts.dpi} dpi`
+            : ""}
+        </p>
+        {printCapped && (
+          <p className="hint warn">
+            Capped at {MAX_EXPORT_PX} px — lower the width or DPI for the size you asked for.
           </p>
-          {sheetPlanNow.clamped && (
-            <p className="hint warn">
-              Tiles shrink to {sheetPlanNow.tileMm} mm so the grid fits the page.
-            </p>
-          )}
+        )}
 
-          <button className="btn ghost" type="button" onClick={downloadSheet}>
-            Download Print Sheet
+        <div className="row export-actions">
+          <button className="btn" type="button" onClick={downloadStamp}>
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Download Stamp
           </button>
-        </Group>
+          <button className="btn ghost mini" type="button" onClick={copyStamp}>
+            Copy
+          </button>
+        </div>
+        <button className="btn ghost" type="button" onClick={downloadPhoto}>
+          Download Photo Cutout
+        </button>
+        <button className="btn ghost" type="button" onClick={downloadBoth}>
+          Download Both
+        </button>
+      </Group>
 
-        <Group
-          id="presets"
-          title="Presets & History"
-          open={openGroups.presets}
-          onToggle={() => toggleGroup("presets")}
-        >
-          <div className="row">
-            <input
-              className="text-input"
-              aria-label="Preset name"
-              placeholder="Preset name"
-              value={presetName}
-              onChange={(event) => setPresetName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") savePreset();
-              }}
-            />
-            <button className="btn mini" type="button" onClick={savePreset}>
-              Save
-            </button>
-          </div>
+      <Group
+        id="sheet"
+        title="Print Sheet"
+        meta={`${sheetPlanNow.count} tiles`}
+        open={openGroups.sheet}
+        onToggle={() => toggleGroup("sheet")}
+      >
+        <div className="seg" role="group" aria-label="Sheet page size">
+          <button
+            type="button"
+            aria-pressed={sheetOpts.page === "a4"}
+            onClick={() => setSheetOpts((opts) => ({ ...opts, page: "a4" }))}
+          >
+            A4
+          </button>
+          <button
+            type="button"
+            aria-pressed={sheetOpts.page === "letter"}
+            onClick={() => setSheetOpts((opts) => ({ ...opts, page: "letter" }))}
+          >
+            Letter
+          </button>
+        </div>
 
-          {presets.length > 0 ? (
-            <div className="preset-list">
-              {presets.map((preset) => (
-                <span className="preset-chip" key={preset.id}>
-                  <button type="button" className="pm-name" onClick={() => loadPreset(preset)}>
-                    {preset.name}
-                  </button>
-                  <button
-                    type="button"
-                    className="pm-del"
-                    aria-label={`Delete preset ${preset.name}`}
-                    onClick={() => deletePreset(preset.id)}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="hint">Saved looks appear here and survive a refresh.</p>
-          )}
+        <label className="lab" htmlFor="sheetMm">
+          Tile Width: <span>{sheetPlanNow.tileMm} mm</span>
+        </label>
+        <input
+          id="sheetMm"
+          type="range"
+          min="20"
+          max="90"
+          step="1"
+          value={sheetOpts.mm}
+          aria-valuetext={`${sheetPlanNow.tileMm} millimetres`}
+          onChange={(event) =>
+            setSheetOpts((opts) => ({ ...opts, mm: Number(event.target.value) }))
+          }
+        />
 
+        <label className="lab" htmlFor="sheetBleed">
+          Bleed: <span>{sheetOpts.bleed} mm</span>
+        </label>
+        <input
+          id="sheetBleed"
+          type="range"
+          min="0"
+          max="3"
+          step="0.5"
+          value={sheetOpts.bleed}
+          aria-valuetext={`${sheetOpts.bleed} millimetres of bleed`}
+          onChange={(event) =>
+            setSheetOpts((opts) => ({ ...opts, bleed: Number(event.target.value) }))
+          }
+        />
+
+        <p className="hint">
+          {sheetPlanNow.label} · 300 dpi · {sheetPlanNow.cols} × {sheetPlanNow.rows} ={" "}
+          {sheetPlanNow.count} tiles · {sheetPlanNow.tileMm} × {sheetPlanNow.tileMmH} mm · cut
+          marks{sheetOpts.bleed > 0 ? ` · ${sheetOpts.bleed} mm bleed` : ""}
+        </p>
+        {sheetPlanNow.clamped && (
+          <p className="hint warn">
+            Tiles shrink to {sheetPlanNow.tileMm} mm so the grid fits the page.
+          </p>
+        )}
+
+        <button className="btn ghost" type="button" onClick={downloadSheet}>
+          Download Print Sheet
+        </button>
+      </Group>
+
+      <Group
+        id="presets"
+        title="Presets & History"
+        open={openGroups.presets}
+        onToggle={() => toggleGroup("presets")}
+      >
+        <div className="row">
           <input
-            ref={presetFileRef}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(event) => {
-              importPresets(event.target.files[0]);
-              event.target.value = "";
+            className="text-input"
+            aria-label="Preset name"
+            placeholder="Preset name"
+            value={presetName}
+            onChange={(event) => setPresetName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") savePreset();
             }}
           />
-          <div className="row">
-            <button className="btn ghost mini" type="button" onClick={exportPresets}>
-              Export File
-            </button>
-            <button
-              className="btn ghost mini"
-              type="button"
-              onClick={() => presetFileRef.current?.click()}
-            >
-              Import File
-            </button>
-          </div>
-
-          <div className="row">
-            <button
-              className="btn ghost mini"
-              type="button"
-              onClick={undo}
-              disabled={undoCount === 0}
-            >
-              Undo
-            </button>
-            <button
-              className="btn ghost mini"
-              type="button"
-              onClick={redo}
-              disabled={redoCount === 0}
-            >
-              Redo
-            </button>
-            <button className="btn ghost mini" type="button" onClick={resetAll}>
-              Reset All
-            </button>
-          </div>
-
-          {historySteps.length > 0 ? (
-            <div className="hist-list">
-              {historySteps
-                .slice(-5)
-                .reverse()
-                .map((step, offset) => {
-                  const index = historySteps.length - 1 - offset;
-                  return (
-                    <button
-                      key={`${index}-${step.label}`}
-                      type="button"
-                      className="hist-item"
-                      onClick={() => jumpTo(index)}
-                      title={`Go back to before “${step.label}”`}
-                    >
-                      <span>{step.label}</span>
-                      <span className="hist-n">{index + 1}</span>
-                    </button>
-                  );
-                })}
-            </div>
-          ) : (
-            <p className="hint">Edits show up here, newest first.</p>
-          )}
-
-          <button className="btn ghost mini" type="button" onClick={shareLook}>
-            Copy Share Link
+          <button className="btn mini" type="button" onClick={savePreset}>
+            Save
           </button>
-          <p className="hint">
-            The link carries this look once; after it loads, changes are saved to your own
-            browser.
-          </p>
-        </Group>
-      </section>
+        </div>
+
+        {presets.length > 0 ? (
+          <div className="preset-list">
+            {presets.map((preset) => (
+              <span className="preset-chip" key={preset.id}>
+                <button type="button" className="pm-name" onClick={() => loadPreset(preset)}>
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  className="pm-del"
+                  aria-label={`Delete preset ${preset.name}`}
+                  onClick={() => deletePreset(preset.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="hint">Saved looks appear here and survive a refresh.</p>
+        )}
+
+        <input
+          ref={presetFileRef}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={(event) => {
+            importPresets(event.target.files[0]);
+            event.target.value = "";
+          }}
+        />
+        <div className="row">
+          <button className="btn ghost mini" type="button" onClick={exportPresets}>
+            Export File
+          </button>
+          <button
+            className="btn ghost mini"
+            type="button"
+            onClick={() => presetFileRef.current?.click()}
+          >
+            Import File
+          </button>
+        </div>
+
+        <div className="row">
+          <button
+            className="btn ghost mini"
+            type="button"
+            onClick={undo}
+            disabled={undoCount === 0}
+          >
+            Undo
+          </button>
+          <button
+            className="btn ghost mini"
+            type="button"
+            onClick={redo}
+            disabled={redoCount === 0}
+          >
+            Redo
+          </button>
+          <button className="btn ghost mini" type="button" onClick={resetAll}>
+            Reset All
+          </button>
+        </div>
+
+        {historySteps.length > 0 ? (
+          <div className="hist-list">
+            {historySteps
+              .slice(-5)
+              .reverse()
+              .map((step, offset) => {
+                const index = historySteps.length - 1 - offset;
+                return (
+                  <button
+                    key={`${index}-${step.label}`}
+                    type="button"
+                    className="hist-item"
+                    onClick={() => jumpTo(index)}
+                    title={`Go back to before “${step.label}”`}
+                  >
+                    <span>{step.label}</span>
+                    <span className="hist-n">{index + 1}</span>
+                  </button>
+                );
+              })}
+          </div>
+        ) : (
+          <p className="hint">Edits show up here, newest first.</p>
+        )}
+
+        <button className="btn ghost mini" type="button" onClick={shareLook}>
+          Copy Share Link
+        </button>
+        <p className="hint">
+          The link carries this look once; after it loads, changes are saved to your own
+          browser.
+        </p>
+      </Group>
+    </section>
   );
 
   return (

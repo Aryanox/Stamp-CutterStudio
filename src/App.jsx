@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CANVAS_H,
   CANVAS_W,
@@ -311,6 +311,12 @@ export default function App() {
   const ratioRef = useRef(ratio);
   const presetFileRef = useRef(null);
   const exportImageRef = useRef({ file: null, el: null });
+
+  const releaseExportImage = useCallback(() => {
+    const cache = exportImageRef.current;
+    if (cache.el && typeof cache.el.close === "function") cache.el.close();
+    exportImageRef.current = { file: null, el: null };
+  }, []);
   const historyRef = useRef([]);
   const redoRef = useRef([]);
   const lastChangeRef = useRef(0);
@@ -318,6 +324,10 @@ export default function App() {
   const pinchRef = useRef(null);
   const ctxRef = useRef({ photo: null, stamp: null });
   const drawKeysRef = useRef({ photo: "", stamp: "" });
+  const stampPendingRef = useRef(false);
+  const lastPostmarksRef = useRef(null);
+  const imageElRef = useRef(image.el);
+  const exportTimerRef = useRef(0);
   const rafRef = useRef(0);
   const toastTimer = useRef(0);
   const imageIdsRef = useRef({ map: new WeakMap(), next: 1 });
@@ -342,7 +352,27 @@ export default function App() {
     }, 4500);
   }, []);
 
-  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(toastTimer.current);
+      window.clearTimeout(exportTimerRef.current);
+    },
+    [],
+  );
+
+  /*
+   * Replacing the photo releases the old ImageBitmap: one 2000 px preview is
+   * several megabytes of decoded pixels, and a session can load a few of them.
+   */
+  const applyImage = useCallback((next) => {
+    const old = imageElRef.current;
+    if (old && old !== next.el && typeof old.close === "function" && !old.getContext) {
+      old.close();
+    }
+    imageElRef.current = next.el;
+    releaseExportImage();
+    setImage(next);
+  }, []);
 
   const toggleGroup = useCallback(
     (id) => setOpenGroups((groups) => ({ ...groups, [id]: !groups[id] })),
@@ -376,9 +406,10 @@ export default function App() {
 
   /*
    * One redraw per animation frame, and only the canvases whose inputs actually
-   * changed: dragging the cut window no longer repaints the isolated stamp, and
-   * dragging a postmark no longer repaints the photo, which is what made phones
-   * stutter.
+   * changed. While the cut window is being dragged or resized the isolated
+   * stamp is skipped outright — it is the same piece seen twice, and halving the
+   * per-frame raster work is worth more than a second pane tracking a gesture
+   * that isn't aimed at it. It catches up on pointer-up.
    */
   const drawNow = useCallback(() => {
     const state = stampRefState.current;
@@ -410,12 +441,21 @@ export default function App() {
       state.shape,
       state.size,
       state.perf,
-      JSON.stringify(state.postmarks),
       selectedPostmark,
     ].join("|");
 
     const drawPhoto = photoKey !== drawKeysRef.current.photo;
-    const drawStamp = stampKey !== drawKeysRef.current.stamp;
+    /* postmarks are replaced immutably, so identity beats stringifying them */
+    const marksMoved = lastPostmarksRef.current !== state.postmarks;
+    let drawStamp = stampKey !== drawKeysRef.current.stamp || marksMoved;
+
+    const gesture = dragRef.current;
+    const deferStamp = !!gesture && (gesture.mode === "cut" || gesture.mode === "resize");
+    if (drawStamp && deferStamp) {
+      stampPendingRef.current = true;
+      drawStamp = false;
+    }
+
     if (!drawPhoto && !drawStamp) return;
 
     renderStamp({
@@ -430,6 +470,7 @@ export default function App() {
       photo: drawPhoto ? photoKey : drawKeysRef.current.photo,
       stamp: drawStamp ? stampKey : drawKeysRef.current.stamp,
     };
+    if (drawStamp) lastPostmarksRef.current = state.postmarks;
   }, [image, selectedPostmark]);
 
   useEffect(() => {
@@ -506,7 +547,7 @@ export default function App() {
                 });
           if (!alive) return;
           /* only the downscaled copy is stored, so reloads export from it */
-          setImage({ el, name: record.name || "Restored photo", file: null });
+          applyImage({ el, name: record.name || "Restored photo", file: null });
         } catch {
           /* a stale record falls back to the sample rather than blocking boot */
         }
@@ -525,7 +566,7 @@ export default function App() {
     const img = new Image();
     img.onload = () => {
       if (alive && imageNameRef.current === SAMPLE_NOTE)
-        setImage({ el: img, name: SAMPLE_NOTE, file: null });
+        applyImage({ el: img, name: SAMPLE_NOTE, file: null });
     };
     img.src = `${import.meta.env.BASE_URL}sample.jpg`;
     return () => {
@@ -702,7 +743,7 @@ export default function App() {
       reader.onload = () => {
         const img = new Image();
         img.onload = () => {
-          setImage({ el: img, name: file.name, file });
+          applyImage({ el: img, name: file.name, file });
           savePhoto(file, file.name);
           notifyUpload("Photo loaded — drag the preview to frame the cutout.");
         };
@@ -722,7 +763,7 @@ export default function App() {
           fallback();
           return;
         }
-        setImage({ el: prepared.el, name: file.name, file: prepared.file });
+        applyImage({ el: prepared.el, name: file.name, file: prepared.file });
         savePhoto(prepared.blob, file.name);
         notifyUpload(
           heavy
@@ -952,8 +993,16 @@ export default function App() {
       pinchRef.current = null;
       setPinching(false);
     }
+    const gesture = dragRef.current;
+    const wasCutting = gesture?.mode === "cut" || gesture?.mode === "resize";
     dragRef.current = null;
     setDragging(false);
+    /* the stamp pane was held back for this gesture: paint it once, now */
+    if (wasCutting && stampPendingRef.current) {
+      stampPendingRef.current = false;
+      drawKeysRef.current.stamp = "";
+      drawNowRef.current();
+    }
   };
 
   /* ------------------------------------------------------------- postmark -- */
@@ -1170,11 +1219,19 @@ export default function App() {
     const file = image.file;
     if (!file || typeof createImageBitmap !== "function") return image.el;
     const cache = exportImageRef.current;
-    if (cache.file === file) return cache.el;
+    if (cache.file === file) {
+      window.clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = window.setTimeout(releaseExportImage, 10000);
+      return cache.el;
+    }
     try {
       const el = await createImageBitmap(file);
-      if (cache.file && cache.file !== file) cache.el?.close?.();
+      if (cache.el && typeof cache.el.close === "function") cache.el.close();
       exportImageRef.current = { file, el };
+      /* a full-resolution decode is tens of megabytes: hold it long enough for a
+         second download, then hand the memory back */
+      window.clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = window.setTimeout(releaseExportImage, 10000);
       return el;
     } catch {
       return image.el;
@@ -1353,149 +1410,72 @@ export default function App() {
   const touchHint = "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
   const closeSheet = () => setSheetOpen(false);
 
-  return (
-    <main className="app">
-      <header>
-        <div className="title-wrap">
-          <h1>Stamp Cutter Studio</h1>
-          <p>
-            Interactive postage generator — drag, rotate and scale cutouts, cancel them with a
-            postmark, then export trimmed PNGs, a print-ready file or a printable sheet.
-          </p>
-        </div>
-        <div className="head-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Undo"
-            title="Undo (Ctrl+Z)"
-            onClick={undo}
-            disabled={undoCount === 0}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M9 14L4 9l5-5" />
-              <path d="M4 9h9a6 6 0 0 1 0 12H9" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Redo"
-            title="Redo (Ctrl+Shift+Z)"
-            onClick={redo}
-            disabled={redoCount === 0}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M15 14l5-5-5-5" />
-              <path d="M20 9h-9a6 6 0 0 0 0 12h4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="theme-toggle"
-            aria-pressed={theme === "paper"}
-            title="Switch between the studio and the paper theme"
-            onClick={() => setTheme(theme === "paper" ? "dark" : "paper")}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              {theme === "paper" ? (
-                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-              ) : (
-                <>
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-                </>
-              )}
-            </svg>
-            {theme === "paper" ? "Studio" : "Paper"}
-          </button>
-          <div className="tagline">
-            <span>✦ Live Canvas Preview</span>
-          </div>
-        </div>
-      </header>
+  const panelVersion = [
+    openGroups.photo,
+    openGroups.postmark,
+    openGroups.stamp,
+    openGroups.export,
+    openGroups.sheet,
+    openGroups.presets,
+    image.name,
+    tone.brightness,
+    tone.contrast,
+    tone.saturation,
+    stamp.rotation,
+    stamp.shape,
+    stamp.size,
+    stamp.perf,
+    stamp.cx,
+    stamp.cy,
+    stamp.paper,
+    stamp.bg,
+    frame.zoom,
+    frame.rotate,
+    frame.flipX,
+    ratio,
+    selectedPostmark,
+    activePostmark?.id,
+    stamp.postmarks
+      .map((pm) =>
+        [pm.id, pm.top, pm.bottom, pm.line1, pm.line2, pm.color, pm.opacity, pm.scale, pm.bars, pm.rotation, pm.x, pm.y].join(","),
+      )
+      .join(";"),
+    exportOpts.trim,
+    exportOpts.print,
+    exportOpts.scale,
+    exportOpts.mm,
+    exportOpts.dpi,
+    exportSides.w,
+    exportSides.h,
+    Math.round(printHeightMm * 10),
+    printCapped,
+    sheetOpts.page,
+    sheetOpts.mm,
+    sheetOpts.bleed,
+    sheetPlanNow.cols,
+    sheetPlanNow.rows,
+    sheetPlanNow.count,
+    sheetPlanNow.tileMm,
+    sheetPlanNow.tileMmH,
+    sheetPlanNow.label,
+    sheetPlanNow.clamped,
+    presets.map((preset) => preset.id + preset.name).join(";"),
+    presetName,
+    undoCount,
+    redoCount,
+    historySteps.length,
+    touchHint,
+  ].join("|");
 
-      <div className="stage">
-        <figure>
-          <div className="canvas-frame">
-            <canvas
-              ref={stampRef}
-              width={CANVAS_W}
-              height={CANVAS_H}
-              tabIndex={0}
-              aria-label="Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
-              className={canvasClass(stamp.bg === "clear" && "chk", dragActive && "over")}
-              onPointerDown={onStampPointerDown}
-              onPointerMove={onStampPointerMove}
-              onPointerUp={endPointer}
-              onPointerCancel={endPointer}
-              onKeyDown={nudgePostmark}
-              {...dropHandlers}
-            />
-          </div>
-          <figcaption>Isolated Stamp</figcaption>
-        </figure>
-
-        <figure>
-          <div className="canvas-frame">
-            <canvas
-              ref={photoRef}
-              width={CANVAS_W}
-              height={CANVAS_H}
-              tabIndex={0}
-              aria-label="Photo with cutout preview. Drag to move the cut window, pinch to zoom and straighten, or use the arrow keys."
-              className={canvasClass(dragActive && "over")}
-              style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
-              onPointerDown={onPhotoPointerDown}
-              onPointerMove={onPhotoPointerMove}
-              onPointerUp={endPointer}
-              onPointerCancel={endPointer}
-              onKeyDown={nudgeCut}
-              {...dropHandlers}
-            />
-          </div>
-          <figcaption>Photo with Stamp Hole</figcaption>
-        </figure>
-      </div>
-
-      <button
-        type="button"
-        className={canvasClass("scrim", sheetOpen && "on")}
-        aria-label="Close controls"
-        onClick={closeSheet}
-      />
-
-      <section className={canvasClass("panel", sheetOpen && "open")} aria-label="Controls">
+  /*
+   * The panel only re-renders when something it displays changed: it is a large
+   * tree of inputs, and it used to be rebuilt for toasts, theme switches and
+   * every pointer-flag flip. Comparing a version string is cheaper than diffing
+   * the tree, and an unchanged element lets React skip the subtree entirely.
+   */
+  const panel = useMemo(
+    () => (
+<section className={canvasClass("panel", sheetOpen && "open")} aria-label="Controls">
         <div className="sheet-head">
           <span>Controls</span>
           <button type="button" aria-label="Close controls" onClick={closeSheet}>
@@ -2346,6 +2326,153 @@ export default function App() {
           </p>
         </Group>
       </section>
+    ),
+    [panelVersion],
+  );
+
+  return (
+    <main className="app">
+      <header>
+        <div className="title-wrap">
+          <h1>Stamp Cutter Studio</h1>
+          <p>
+            Interactive postage generator — drag, rotate and scale cutouts, cancel them with a
+            postmark, then export trimmed PNGs, a print-ready file or a printable sheet.
+          </p>
+        </div>
+        <div className="head-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            onClick={undo}
+            disabled={undoCount === 0}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 14L4 9l5-5" />
+              <path d="M4 9h9a6 6 0 0 1 0 12H9" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+            onClick={redo}
+            disabled={redoCount === 0}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M15 14l5-5-5-5" />
+              <path d="M20 9h-9a6 6 0 0 0 0 12h4" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="theme-toggle"
+            aria-pressed={theme === "paper"}
+            title="Switch between the studio and the paper theme"
+            onClick={() => setTheme(theme === "paper" ? "dark" : "paper")}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {theme === "paper" ? (
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+              ) : (
+                <>
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                </>
+              )}
+            </svg>
+            {theme === "paper" ? "Studio" : "Paper"}
+          </button>
+          <div className="tagline">
+            <span>✦ Live Canvas Preview</span>
+          </div>
+        </div>
+      </header>
+
+      <div className="stage">
+        <figure>
+          <div className="canvas-frame">
+            <canvas
+              ref={stampRef}
+              width={CANVAS_W}
+              height={CANVAS_H}
+              tabIndex={0}
+              aria-label="Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
+              className={canvasClass(stamp.bg === "clear" && "chk", dragActive && "over")}
+              onPointerDown={onStampPointerDown}
+              onPointerMove={onStampPointerMove}
+              onPointerUp={endPointer}
+              onPointerCancel={endPointer}
+              onKeyDown={nudgePostmark}
+              {...dropHandlers}
+            />
+          </div>
+          <figcaption>Isolated Stamp</figcaption>
+        </figure>
+
+        <figure>
+          <div className="canvas-frame">
+            <canvas
+              ref={photoRef}
+              width={CANVAS_W}
+              height={CANVAS_H}
+              tabIndex={0}
+              aria-label="Photo with cutout preview. Drag to move the cut window, pinch to zoom and straighten, or use the arrow keys."
+              className={canvasClass(dragActive && "over")}
+              style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
+              onPointerDown={onPhotoPointerDown}
+              onPointerMove={onPhotoPointerMove}
+              onPointerUp={endPointer}
+              onPointerCancel={endPointer}
+              onKeyDown={nudgeCut}
+              {...dropHandlers}
+            />
+          </div>
+          <figcaption>Photo with Stamp Hole</figcaption>
+        </figure>
+      </div>
+
+      <button
+        type="button"
+        className={canvasClass("scrim", sheetOpen && "on")}
+        aria-label="Close controls"
+        onClick={closeSheet}
+      />
+
+            {panel}
 
       <div className="dock" role="toolbar" aria-label="Quick actions">
         <button type="button" onClick={() => fileRef.current?.click()}>

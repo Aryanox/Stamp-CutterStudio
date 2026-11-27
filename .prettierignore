@@ -1,0 +1,6 @@
+dist/
+node_modules/
+screenshots/
+public/fonts/
+package-lock.json
+.freebuff/

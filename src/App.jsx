@@ -20,7 +20,14 @@ import {
 } from "./lib/stamp.js";
 import { decodeLook, encodeLook, sanitizeLook } from "./lib/look.js";
 import { loadPhoto, savePhoto } from "./lib/photoStore.js";
-import { loadPresets, loadSession, loadTheme, savePresets, saveSession, saveTheme } from "./lib/storage.js";
+import {
+  loadPresets,
+  loadSession,
+  loadTheme,
+  savePresets,
+  saveSession,
+  saveTheme,
+} from "./lib/storage.js";
 import { zipStore } from "./lib/zip.js";
 
 const SHAPES = [
@@ -395,21 +402,21 @@ export default function App() {
     const { photo: photoCtx, stamp: stampCtx } = ctxRef.current;
     const id = imageId(image.el);
     const photoKey = [
-        id,
-        state.cx,
-        state.cy,
-        state.shape,
-        state.size,
-        state.perf,
-        state.rotation,
-        state.paper,
-        state.frame.zoom,
-        state.frame.rotate,
-        state.frame.flipX,
-        state.tone?.brightness,
-        state.tone?.contrast,
-        state.tone?.saturation,
-      ].join("|");
+      id,
+      state.cx,
+      state.cy,
+      state.shape,
+      state.size,
+      state.perf,
+      state.rotation,
+      state.paper,
+      state.frame.zoom,
+      state.frame.rotate,
+      state.frame.flipX,
+      state.tone?.brightness,
+      state.tone?.contrast,
+      state.tone?.saturation,
+    ].join("|");
     const stampKey = [
       id,
       state.rotation,
@@ -668,10 +675,9 @@ export default function App() {
   }, []);
 
   const setTone = (patch) =>
-    commit(
-      (prev) => ({ ...prev, tone: { ...DEFAULT_TONE, ...prev.tone, ...patch } }),
-      { coalesce: true },
-    );
+    commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE, ...prev.tone, ...patch } }), {
+      coalesce: true,
+    });
 
   const resetAll = () => {
     commit(() => DEFAULT_STATE);
@@ -706,7 +712,10 @@ export default function App() {
   const loadFile = useCallback((file) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      notifyUpload(`“${file.name}” isn’t an image the browser can open. Try JPEG, PNG or WebP.`, true);
+      notifyUpload(
+        `“${file.name}” isn’t an image the browser can open. Try JPEG, PNG or WebP.`,
+        true,
+      );
       return;
     }
 
@@ -800,10 +809,9 @@ export default function App() {
     const spanY = Math.max(1, g.H - g.sh - 2 * g.m);
     const cx = clampUnit(drag.cx + ((clientX - drag.clientX) * scaleX) / spanX);
     const cy = clampUnit(drag.cy + ((clientY - drag.clientY) * scaleY) / spanY);
-    commit(
-      (prev) => (prev.cx === cx && prev.cy === cy ? prev : { ...prev, cx, cy }),
-      { coalesce: true },
-    );
+    commit((prev) => (prev.cx === cx && prev.cy === cy ? prev : { ...prev, cx, cy }), {
+      coalesce: true,
+    });
   };
 
   const hitsCut = (clientX, clientY) => {
@@ -1216,9 +1224,7 @@ export default function App() {
   });
   const frameBounds = exportOpts.trim ? trimBounds : { w: CANVAS_W, h: CANVAS_H };
   const printPx = ((exportOpts.mm / 25.4) * exportOpts.dpi) / 1;
-  const wantedScale = exportOpts.print
-    ? printPx / Math.max(1, frameBounds.w)
-    : exportOpts.scale;
+  const wantedScale = exportOpts.print ? printPx / Math.max(1, frameBounds.w) : exportOpts.scale;
   const exportScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(frameBounds.w, frameBounds.h));
   const exportSides = {
     w: Math.max(1, Math.round(frameBounds.w * exportScale)),
@@ -1292,7 +1298,10 @@ export default function App() {
       }
       entries.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
     }
-    saveBlob(new Blob([zipStore(entries)], { type: "application/zip" }), `${baseName()}-stamp-set.zip`);
+    saveBlob(
+      new Blob([zipStore(entries)], { type: "application/zip" }),
+      `${baseName()}-stamp-set.zip`,
+    );
     showToast("Saved both PNGs in one zip.");
   };
 
@@ -1360,7 +1369,9 @@ export default function App() {
       } catch {
         /* replaceState can be blocked in odd embeddings */
       }
-      showToast("Link is in the address bar — copy it while it's there (it clears on your next edit).");
+      showToast(
+        "Link is in the address bar — copy it while it's there (it clears on your next edit).",
+      );
     }
   };
 
@@ -1429,7 +1440,8 @@ export default function App() {
   const frame = stamp.frame || DEFAULT_FRAME;
   const tone = { ...DEFAULT_TONE, ...(stamp.tone || {}) };
   const historySteps = historyRef.current;
-  const touchHint = "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
+  const touchHint =
+    "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
   const closeSheet = () => setSheetOpen(false);
 
   /*
@@ -1447,12 +1459,7 @@ export default function App() {
         </button>
       </div>
 
-      <Group
-        id="photo"
-        title="Photo"
-        open={openGroups.photo}
-        onToggle={() => toggleGroup("photo")}
-      >
+      <Group id="photo" title="Photo" open={openGroups.photo} onToggle={() => toggleGroup("photo")}>
         <input
           ref={fileRef}
           id="file"
@@ -1652,9 +1659,7 @@ export default function App() {
                 className="btn ghost mini"
                 type="button"
                 aria-pressed={!!activePostmark.bars}
-                onClick={() =>
-                  updatePostmark(activePostmark.id, { bars: !activePostmark.bars })
-                }
+                onClick={() => updatePostmark(activePostmark.id, { bars: !activePostmark.bars })}
               >
                 Killer Bars
               </button>
@@ -1730,7 +1735,6 @@ export default function App() {
       </Group>
 
       <Group id="stamp" title="Stamp" open={openGroups.stamp} onToggle={() => toggleGroup("stamp")}>
-
         <div className="grp">
           <label className="lab" htmlFor="rot">
             Stamp Rotation Angle: <span>{stamp.rotation}°</span>
@@ -2154,8 +2158,8 @@ export default function App() {
 
         <p className="hint">
           {sheetPlanNow.label} · 300 dpi · {sheetPlanNow.cols} × {sheetPlanNow.rows} ={" "}
-          {sheetPlanNow.count} tiles · {sheetPlanNow.tileMm} × {sheetPlanNow.tileMmH} mm · cut
-          marks{sheetOpts.bleed > 0 ? ` · ${sheetOpts.bleed} mm bleed` : ""}
+          {sheetPlanNow.count} tiles · {sheetPlanNow.tileMm} × {sheetPlanNow.tileMmH} mm · cut marks
+          {sheetOpts.bleed > 0 ? ` · ${sheetOpts.bleed} mm bleed` : ""}
         </p>
         {sheetPlanNow.clamped && (
           <p className="hint warn">
@@ -2286,8 +2290,7 @@ export default function App() {
           Copy Share Link
         </button>
         <p className="hint">
-          The link carries this look once; after it loads, changes are saved to your own
-          browser.
+          The link carries this look once; after it loads, changes are saved to your own browser.
         </p>
       </Group>
     </section>
@@ -2435,7 +2438,7 @@ export default function App() {
         onClick={closeSheet}
       />
 
-            {panel}
+      {panel}
 
       <div className="dock" role="toolbar" aria-label="Quick actions">
         <button type="button" onClick={() => fileRef.current?.click()}>

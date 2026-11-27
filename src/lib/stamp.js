@@ -722,7 +722,13 @@ export function renderSheet({ state, image, page = "a4", mm = 40, bleedMm = 0 })
       const x = plan.x0 + col * stepX;
       const y = plan.y0 + row * stepY;
       /* the tile is drawn larger than the trim box so the bleed shows past it */
-      ctx.drawImage(tile, x - bleedPx, y - bleedPx, plan.tileW + bleedPx * 2, plan.tileH + bleedPx * 2);
+      ctx.drawImage(
+        tile,
+        x - bleedPx,
+        y - bleedPx,
+        plan.tileW + bleedPx * 2,
+        plan.tileH + bleedPx * 2,
+      );
       drawCutMarks(ctx, x, y, plan.tileW, plan.tileH, plan.gapPx);
     }
   }

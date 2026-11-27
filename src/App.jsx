@@ -18,8 +18,10 @@ import {
   renderStamp,
   sheetPlan,
 } from "./lib/stamp.js";
+import { decodeLook, encodeLook, sanitizeLook } from "./lib/look.js";
 import { loadPhoto, savePhoto } from "./lib/photoStore.js";
 import { loadPresets, loadSession, loadTheme, savePresets, saveSession, saveTheme } from "./lib/storage.js";
+import { zipStore } from "./lib/zip.js";
 
 const SHAPES = [
   { label: "Landscape", value: 1.3333 },
@@ -202,26 +204,6 @@ function Group({ id, title, meta, open, onToggle, children }) {
 
 /* --------------------------------------------------------------- looks ----- */
 
-const encodeLook = (state) => {
-  const bytes = new TextEncoder().encode(JSON.stringify(state));
-  let binary = "";
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
-
-const decodeLook = (value) => {
-  try {
-    const base64 =
-      value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
-    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return null;
-  }
-};
-
 const readSharedLook = () => {
   const match = /#look=([^&]+)/.exec(window.location.hash || "");
   if (!match) return { look: null, present: false };
@@ -242,16 +224,16 @@ const clearLookHash = () => {
   }
 };
 
+/*
+ * sanitizeLook rebuilds the state from a fixed shape and clamps every number, so
+ * a shared link or an imported preset cannot place the cut window off-canvas.
+ * Postmarks still need an id before they can be selected and edited.
+ */
 function hydrate(saved) {
-  if (!saved || typeof saved !== "object") return DEFAULT_STATE;
+  const look = sanitizeLook(saved);
   return {
-    ...DEFAULT_STATE,
-    ...saved,
-    frame: { ...DEFAULT_FRAME, ...(saved.frame || {}) },
-    tone: { ...DEFAULT_TONE, ...(saved.tone || {}) },
-    postmarks: Array.isArray(saved.postmarks)
-      ? saved.postmarks.map((pm) => ({ ...POSTMARK_DEFAULTS, ...pm, id: pm?.id || makeId() }))
-      : [],
+    ...look,
+    postmarks: look.postmarks.map((pm) => (pm.id ? pm : { ...pm, id: makeId() })),
   };
 }
 
@@ -769,6 +751,24 @@ export default function App() {
       .catch(fallback);
   }, []);
 
+  /*
+   * A screenshot is usually already on the clipboard, so pasting it skips the
+   * trip through a file. Text pastes carry no image file, which keeps the
+   * preset name field and other inputs working as before.
+   */
+  useEffect(() => {
+    const onPaste = (event) => {
+      const file = Array.from(event.clipboardData?.files || []).find((item) =>
+        item.type.startsWith("image/"),
+      );
+      if (!file) return;
+      event.preventDefault();
+      loadFile(file);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [loadFile]);
+
   const onFileChange = (event) => {
     loadFile(event.target.files[0]);
     event.target.value = "";
@@ -1178,29 +1178,35 @@ export default function App() {
    * string the size of the image, which a 600 dpi export can push past what a
    * phone will hold in memory.
    */
-  const saveCanvas = (canvas, filename) =>
+  const saveBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.download = filename;
+    link.href = url;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 20000);
+  };
+
+  const canvasPng = (canvas) =>
     new Promise((resolve) => {
       if (!canvas) {
-        resolve(false);
+        resolve(null);
         return;
       }
       canvas.toBlob((blob) => {
-        if (!blob) {
-          showToast("That PNG couldn’t be encoded — try a smaller size.", true);
-          resolve(false);
-          return;
-        }
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.download = filename;
-        link.href = url;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 20000);
-        resolve(true);
+        if (!blob) showToast("That PNG couldn’t be encoded — try a smaller size.", true);
+        resolve(blob);
       }, "image/png");
     });
+
+  const saveCanvas = async (canvas, filename) => {
+    const blob = await canvasPng(canvas);
+    if (!blob) return false;
+    saveBlob(blob, filename);
+    return true;
+  };
 
   const trimBounds = pieceBounds(stamp, { includePostmarks: true });
   const sheetPlanNow = sheetPlan({
@@ -1268,21 +1274,26 @@ export default function App() {
     if (saved) showToast("Saved the photo cutout PNG.");
   };
 
+  /*
+   * One file, one download: two link clicks separated by a fixed delay is how
+   * Safari ends up dropping the second. Each canvas is encoded before the next
+   * is painted, so only one full-resolution canvas is alive at a time.
+   */
   const downloadBoth = async () => {
-    const stampSaved = await saveCanvas(await buildCanvas("stamp"), `${baseName()}-stamp.png`);
-    /* a beat between the two files keeps browsers from dropping the second */
-    await new Promise((resolve) => window.setTimeout(resolve, 400));
-    const photoSaved = await saveCanvas(
-      await buildCanvas("photo"),
-      `${baseName()}-cutout.png`,
-    );
-    const both = stampSaved && photoSaved;
-    showToast(
-      both
-        ? "Saved the stamp, then the cutout."
-        : "One of the two files couldn’t be saved — try each download separately.",
-      !both,
-    );
+    const entries = [];
+    for (const [kind, name] of [
+      ["stamp", `${baseName()}-stamp.png`],
+      ["photo", `${baseName()}-cutout.png`],
+    ]) {
+      const blob = await canvasPng(await buildCanvas(kind));
+      if (!blob) {
+        showToast("One of the two PNGs couldn’t be encoded — try each download separately.", true);
+        return;
+      }
+      entries.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    saveBlob(new Blob([zipStore(entries)], { type: "application/zip" }), `${baseName()}-stamp-set.zip`);
+    showToast("Saved both PNGs in one zip.");
   };
 
   const downloadSheet = async () => {
@@ -1470,6 +1481,7 @@ export default function App() {
         <p className="note" title={image.name}>
           {image.name}
         </p>
+        <p className="hint">Or paste a screenshot with Ctrl+V (⌘V on a Mac).</p>
 
         <div className="grp">
           <label className="lab" htmlFor="toneBright">

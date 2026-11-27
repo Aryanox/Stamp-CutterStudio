@@ -28,7 +28,6 @@ import {
   saveSession,
   saveTheme,
 } from "./lib/storage.js";
-import { zipStore } from "./lib/zip.js";
 
 const SHAPES = [
   { label: "Landscape", value: 1.3333 },
@@ -1287,28 +1286,22 @@ export default function App() {
   };
 
   /*
-   * One file, one download: two link clicks separated by a fixed delay is how
-   * Safari ends up dropping the second. Each canvas is encoded before the next
-   * is painted, so only one full-resolution canvas is alive at a time.
+   * Two images, two files: each canvas is encoded and released before the next
+   * is painted, so only one full-resolution canvas is alive at a time. The
+   * second download waits a beat for the first, because a second click in the
+   * same tick is the one browsers drop.
    */
   const downloadBoth = async () => {
-    const entries = [];
-    for (const [kind, name] of [
-      ["stamp", `${baseName()}-stamp.png`],
-      ["photo", `${baseName()}-cutout.png`],
-    ]) {
-      const blob = await canvasPng(await buildCanvas(kind));
-      if (!blob) {
-        showToast("One of the two PNGs couldn’t be encoded — try each download separately.", true);
-        return;
-      }
-      entries.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+    const stampBlob = await canvasPng(await buildCanvas("stamp"));
+    const cutoutBlob = await canvasPng(await buildCanvas("photo"));
+    if (!stampBlob || !cutoutBlob) {
+      showToast("One of the two PNGs couldn’t be encoded — try each download separately.", true);
+      return;
     }
-    saveBlob(
-      new Blob([zipStore(entries)], { type: "application/zip" }),
-      `${baseName()}-stamp-set.zip`,
-    );
-    showToast("Saved both PNGs in one zip.");
+    saveBlob(stampBlob, `${baseName()}-stamp.png`);
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+    saveBlob(cutoutBlob, `${baseName()}-cutout.png`);
+    showToast("Saved the stamp and the photo cutout as two PNGs.");
   };
 
   const downloadSheet = async () => {

@@ -409,6 +409,13 @@ function drawHandles(ctx, x, y, w, h, W) {
   ctx.restore();
 }
 
+/*
+ * The cutout is the whole photo with a stamp-shaped window cut out of it: the
+ * window is paper, so the pair reads as "stamp lifted off the print". Anything
+ * that darkens the window (a black fill used only for its shadow) turns the
+ * download into a black blob in viewers that ignore the fill rule, so the paper
+ * is painted first and the shadows are drawn as strokes around it.
+ */
 function paintPhoto(ctx, state, image, { showHandles = false } = {}) {
   const g = geometry(state);
   const { W, sw, sh, r } = g;
@@ -426,17 +433,26 @@ function paintPhoto(ctx, state, image, { showHandles = false } = {}) {
   ctx.rotate(angleRad);
   ctx.translate(-g.hx, -g.hy);
 
+  /* paper first, with the shadow it throws onto the photo around the window */
+  ctx.save();
+  ctx.fillStyle = state.paper;
+  ctx.shadowColor = "rgba(0,0,0,.45)";
+  ctx.shadowBlur = W * 0.022;
+  ctx.shadowOffsetY = W * 0.008;
+  ctx.fill(hole);
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = paperPattern(ctx);
+  ctx.fill(hole);
+  ctx.restore();
+
+  /* soft inner shadow so the window sits into the print instead of on top */
   ctx.save();
   ctx.clip(hole);
-  paintPaper(ctx, state.paper, hx0 - 4, hy0 - 4, sw + 8, sh + 8);
-  ctx.shadowColor = "rgba(0,0,0,.6)";
-  ctx.shadowBlur = W * 0.02;
-  ctx.shadowOffsetY = W * 0.008;
-  ctx.fillStyle = "#000";
-  const big = new Path2D();
-  big.rect(hx0 - 300, hy0 - 300, sw + 600, sh + 600);
-  big.addPath(hole);
-  ctx.fill(big, "evenodd");
+  ctx.globalCompositeOperation = "source-atop";
+  ctx.filter = `blur(${Math.max(2, Math.round(W * 0.006))}px)`;
+  ctx.strokeStyle = "rgba(0,0,0,.42)";
+  ctx.lineWidth = Math.max(6, W * 0.02);
+  ctx.stroke(hole);
   ctx.restore();
 
   if (showHandles) drawHandles(ctx, hx0, hy0, sw, sh, W);
@@ -573,9 +589,12 @@ export function renderExportCanvas({
   bleedPx = 0,
 }) {
   const includePostmarks = kind === "stamp";
-  const bounds = trim
-    ? pieceBounds(state, { includePostmarks })
-    : { x: 0, y: 0, w: CANVAS_W, h: CANVAS_H };
+  /* a cutout is the whole photo with a window in it, so trimming would crop it
+     down to the window and drop the photo the window was cut from */
+  const bounds =
+    trim && kind === "stamp"
+      ? pieceBounds(state, { includePostmarks })
+      : { x: 0, y: 0, w: CANVAS_W, h: CANVAS_H };
   const bleed = Math.max(0, Math.round(bleedPx));
 
   const out = document.createElement("canvas");

@@ -1226,6 +1226,12 @@ export default function App() {
   const printPx = ((exportOpts.mm / 25.4) * exportOpts.dpi) / 1;
   const wantedScale = exportOpts.print ? printPx / Math.max(1, frameBounds.w) : exportOpts.scale;
   const exportScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(frameBounds.w, frameBounds.h));
+  /* the cutout is always the whole photo frame, so it is capped against that */
+  const cutoutScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(CANVAS_W, CANVAS_H));
+  const cutoutSides = {
+    w: Math.max(1, Math.round(CANVAS_W * cutoutScale)),
+    h: Math.max(1, Math.round(CANVAS_H * cutoutScale)),
+  };
   const exportSides = {
     w: Math.max(1, Math.round(frameBounds.w * exportScale)),
     h: Math.max(1, Math.round(frameBounds.h * exportScale)),
@@ -1267,7 +1273,7 @@ export default function App() {
       image: await exportImage(),
       kind,
       trim: exportOpts.trim,
-      scale: exportScale,
+      scale: kind === "photo" ? cutoutScale : exportScale,
     });
 
   const downloadStamp = async () => {
@@ -1277,7 +1283,7 @@ export default function App() {
 
   const downloadPhoto = async () => {
     const saved = await saveCanvas(await buildCanvas("photo"), `${baseName()}-cutout.png`);
-    if (saved) showToast("Saved the photo cutout PNG.");
+    if (saved) showToast(`Saved the photo cutout PNG — ${cutoutSides.w} × ${cutoutSides.h} px.`);
   };
 
   /*
@@ -2063,6 +2069,10 @@ export default function App() {
           {exportOpts.print
             ? ` · ${exportOpts.mm} × ${printHeightMm.toFixed(1)} mm at ${exportOpts.dpi} dpi`
             : ""}
+        </p>
+        <p className="hint">
+          Cutout PNG: {cutoutSides.w} × {cutoutSides.h} px — the whole photo with the stamp window
+          cut into it.
         </p>
         {printCapped && (
           <p className="hint warn">

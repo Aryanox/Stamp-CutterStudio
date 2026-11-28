@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CANVAS_H, CANVAS_W, pairLayout } from "../src/lib/stamp.js";
+import {
+  CANVAS_H,
+  CANVAS_W,
+  DEFAULT_STATE,
+  calibrationPlan,
+  geometry,
+  pairLayout,
+  pieceBounds,
+} from "../src/lib/stamp.js";
 
 test("pairLayout stacks two full panes with no gap by default", () => {
   const plan = pairLayout({ scale: 1 });
@@ -31,6 +39,28 @@ test("bleed grows the frame on every side without moving the panes", () => {
   assert.equal(plan.width, CANVAS_W + 20);
   assert.equal(plan.height, CANVAS_H * 2 + 20);
   assert.equal(plan.bleed, 10);
+});
+
+test("the scale card draws the cut window at the size the print asks for", () => {
+  const state = DEFAULT_STATE;
+  const plan = calibrationPlan({ state, mm: 40 });
+  const bounds = pieceBounds(state, { includePostmarks: true });
+  const g = geometry(state);
+
+  assert.equal(plan.dpi, 300);
+  assert.equal(plan.tileMm, 40);
+  assert.ok(Math.abs(plan.winMm - (40 * g.sw) / bounds.w) < 1e-9, "window width follows the tile");
+  assert.ok(Math.abs(plan.winHmm - (40 * g.sh) / bounds.w) < 1e-9, "and so does its height");
+  assert.ok(plan.cardHmm > plan.tileTop + plan.tileHmm, "the card leaves room under the stamp");
+});
+
+test("the scale card keeps its stamp inside the printable column", () => {
+  assert.equal(
+    calibrationPlan({ state: DEFAULT_STATE, mm: 250 }).tileMm,
+    100,
+    "capped at the card",
+  );
+  assert.equal(calibrationPlan({ state: DEFAULT_STATE, mm: 2 }).tileMm, 10, "floored at 10 mm");
 });
 
 test("pairLayout never returns a zero or negative dimension", () => {

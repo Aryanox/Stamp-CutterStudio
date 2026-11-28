@@ -14,6 +14,7 @@ import {
   pairLayout,
   pieceBounds,
   postmarkLayout,
+  renderCalibration,
   renderExportCanvas,
   renderSheet,
   renderStamp,
@@ -95,6 +96,16 @@ const SHEET_DEFAULTS = { page: "a4", mm: 40, bleed: 0 };
 
 /* enough photos to be useful, few enough decoded copies to hold at once */
 const BATCH_MAX = 12;
+
+/*
+ * A decoded photo costs about four bytes a pixel, so twelve 2000 px squares is
+ * close to 190 MB before any export decode — enough to kill a phone tab part
+ * way through a batch. The budget keeps the queue inside what a mobile browser
+ * will really hold; typical 3 MP photos still reach the full twelve.
+ */
+const BATCH_PIXEL_BUDGET = 40 * 1000 * 1000;
+
+const photoPixels = (el) => Math.max(0, (el?.width || 0) * (el?.height || 0));
 
 /* the pair preview in the panel is painted at this width */
 const THUMB_W = 180;
@@ -1286,6 +1297,9 @@ export default function App() {
   const cutoutCapped = paneWanted > cutoutScale + 0.001;
   const bothCapped = pairWanted > bothScale + 0.001;
 
+  /* the batch keeps decoded bitmaps, so its memory is the sum of their pixels */
+  const batchPx = batch.reduce((sum, item) => sum + photoPixels(item.el), 0);
+
   /*
    * The preview draws the 2000 px copy, but an export must not upscale it: the
    * original upload is decoded on demand and cached. Only the downscaled copy
@@ -1412,19 +1426,39 @@ export default function App() {
       return;
     }
     const loaded = [];
+    let used = batchPx;
+    let outOfMemory = false;
     for (const file of list.slice(0, room)) {
       const prepared = await preparePhoto(file);
       if (!prepared?.el) continue;
+      const px = photoPixels(prepared.el);
+      if (used + px > BATCH_PIXEL_BUDGET) {
+        /* refuse before the queue holds more bitmaps than the tab can keep */
+        prepared.el.close?.();
+        outOfMemory = true;
+        continue;
+      }
+      used += px;
       loaded.push({ id: makeId(), name: file.name, el: prepared.el });
     }
     if (!loaded.length) {
-      showToast("Those photos couldn’t be decoded. JPEG, PNG or WebP work best.", true);
+      showToast(
+        outOfMemory
+          ? "The batch is already holding its full share of memory — remove a photo first."
+          : "Those photos couldn’t be decoded. JPEG, PNG or WebP work best.",
+        true,
+      );
       return;
     }
     setBatch((prev) => [...prev, ...loaded]);
+    const skipped = list.length - loaded.length;
     showToast(
       `Added ${loaded.length} photo${loaded.length === 1 ? "" : "s"} to the batch.` +
-        (list.length > loaded.length ? ` Skipped ${list.length - loaded.length}.` : ""),
+        (outOfMemory
+          ? ` Skipped ${skipped} — the batch is full on memory.`
+          : skipped > 0
+            ? ` Skipped ${skipped}.`
+            : ""),
     );
   };
 
@@ -1484,19 +1518,34 @@ export default function App() {
     }
   };
 
-  const copyStamp = async () => {
+  const copyImage = async (kind, label) => {
     try {
       if (!navigator.clipboard?.write || typeof window.ClipboardItem === "undefined") {
         throw new Error("unsupported");
       }
-      const canvas = await buildCanvas("stamp");
+      const canvas = await buildCanvas(kind);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("empty");
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      showToast("Stamp copied — paste it anywhere.");
+      showToast(`${label} copied — paste it anywhere.`);
     } catch {
       showToast("This browser won’t copy images to the clipboard — use Download instead.", true);
     }
+  };
+
+  const copyStamp = () => copyImage("stamp", "Stamp");
+
+  /* the pair is the file people actually paste into a chat or a design app */
+  const copyPair = () => copyImage("both", "Pair");
+
+  /* a scale card to print, so a shrinking printer is caught before the cut */
+  const downloadCalibration = async () => {
+    const { canvas, plan } = renderCalibration({ state: stamp, mm: exportOpts.mm });
+    const saved = await saveCanvas(canvas, `${baseName()}-scale-check.png`);
+    if (!saved) return;
+    showToast(
+      `Saved the scale check at ${plan.dpi} dpi — print it at 100% and measure the 100 mm line.`,
+    );
   };
 
   /* -------------------------------------------------------------- presets -- */
@@ -2336,11 +2385,25 @@ export default function App() {
         <button className="btn ghost" type="button" onClick={downloadPhoto}>
           Download Photo Cutout
         </button>
-        <button className="btn ghost" type="button" onClick={downloadPair}>
-          Download Pair
+        <div className="row export-actions">
+          <button className="btn ghost" type="button" onClick={downloadPair}>
+            Download Pair
+          </button>
+          <button className="btn ghost mini" type="button" onClick={copyPair}>
+            Copy
+          </button>
+        </div>
+        <p className="hint">
+          One file with the stamp above the photo — the pair, not two downloads. Copy pastes it
+          straight into a chat or a design app.
+        </p>
+
+        <button className="btn ghost" type="button" onClick={downloadCalibration}>
+          Download Scale Check
         </button>
         <p className="hint">
-          One file with the stamp above the photo — the pair, not two downloads.
+          300 dpi card with a 100 mm ruler and the stamp at {exportOpts.mm} mm. Print it at 100% and
+          measure — if the line is short, the printer is shrinking your stamp.
         </p>
       </Group>
 
@@ -2484,6 +2547,12 @@ export default function App() {
           One download per photo, {bothSides.width} × {bothSides.height} px each. Chrome may ask
           once to allow multiple downloads.
         </p>
+        {batchPx > BATCH_PIXEL_BUDGET * 0.8 && (
+          <p className="hint warn">
+            Batch memory: {Math.round(batchPx / 1e6)} of {Math.round(BATCH_PIXEL_BUDGET / 1e6)} MP
+            held open — remove a photo before adding more.
+          </p>
+        )}
       </Group>
 
       <Group

@@ -889,39 +889,41 @@ export function renderSheet({ state, image, page = "a4", mm = 40, bleedMm = 0 })
 /* ---------------------------------------------------------- calibration --- */
 
 /*
- * A printer left on "fit to page" shrinks the sheet, so a stamp that measured
- * 40 mm on screen comes off the paper at 38 mm and no longer fills the window.
- * This card proves the scale: a 100 mm ruler, a 50 mm square and the stamp and
- * cut window at the size chosen in the export panel.
+ * A printer left on "fit to page" prints a 40 mm stamp at 38 mm, so it no
+ * longer fills its window. This card proves the scale: a 100 mm ruler, a 50 mm
+ * square, and the stamp beside its cut window at the chosen print size.
  */
 const CAL_W_MM = 120;
 const CAL_MARGIN_MM = 10;
+const CAL_RULER_MM = 100;
+const CAL_SQUARE_MM = 50;
+/* the stamp block starts below the title, the ruler and the square */
 const CAL_TILE_TOP_MM = 131;
 
-export function calibrationPlan({ state, mm = 40, dpi = PRINT_DPI } = {}) {
+export function calibrationPlan({ state, mm = 40 } = {}) {
   const bounds = pieceBounds(state, { includePostmarks: true });
   const g = geometry(state);
-  /* never wider than the card's column, and never a stamp too small to measure */
+  /* never wider than the card's column, never a stamp too small to measure */
   const tileMm = Math.min(Math.max(10, mm), CAL_W_MM - CAL_MARGIN_MM * 2);
-  const perMm = tileMm / Math.max(1, bounds.w);
-  const tileHmm = bounds.h * perMm;
+  const mmPerPx = tileMm / Math.max(1, bounds.w);
+  const tileHmm = bounds.h * mmPerPx;
 
   return {
     cardWmm: CAL_W_MM,
     cardHmm: CAL_TILE_TOP_MM + tileHmm + 16,
     tileMm,
     tileHmm,
-    /* the window is measured unrotated: a rotated box has no single width */
-    winMm: g.sw * perMm,
-    winHmm: g.sh * perMm,
+    /* measured unrotated: a rotated box has no single width */
+    winMm: g.sw * mmPerPx,
+    winHmm: g.sh * mmPerPx,
     tileTop: CAL_TILE_TOP_MM,
-    dpi,
+    dpi: PRINT_DPI,
   };
 }
 
-export function renderCalibration({ state, mm = 40, dpi = PRINT_DPI }) {
-  const plan = calibrationPlan({ state, mm, dpi });
-  const px = (v) => (v / 25.4) * dpi;
+export function renderCalibration({ state, mm = 40 }) {
+  const plan = calibrationPlan({ state, mm });
+  const px = mmToPx;
   const sans = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const ink = "#141817";
   const mute = "#57625f";
@@ -930,6 +932,13 @@ export function renderCalibration({ state, mm = 40, dpi = PRINT_DPI }) {
   out.width = Math.round(px(plan.cardWmm));
   out.height = Math.round(px(plan.cardHmm));
   const ctx = out.getContext("2d");
+
+  /* one line of the card, in millimetres from its top left */
+  const write = (xMm, yMm, body, size = 3, color = mute) => {
+    ctx.fillStyle = color;
+    ctx.font = `${px(size)}px ${sans}`;
+    ctx.fillText(body, px(xMm), px(yMm));
+  };
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, out.width, out.height);
@@ -941,63 +950,48 @@ export function renderCalibration({ state, mm = 40, dpi = PRINT_DPI }) {
   ctx.font = `600 ${px(6.4)}px Georgia, "Times New Roman", serif`;
   ctx.fillText("Print Scale Check", px(CAL_MARGIN_MM), px(17));
 
-  ctx.fillStyle = mute;
-  ctx.font = `${px(3.1)}px ${sans}`;
-  ctx.fillText("Print at 100% — “Actual size”, not “Fit to page”.", px(CAL_MARGIN_MM), px(24));
-  ctx.fillText("Then measure the line and the square with a ruler.", px(CAL_MARGIN_MM), px(29.5));
+  write(CAL_MARGIN_MM, 24, "Print at 100% — “Actual size”, not “Fit to page”.", 3.1);
+  write(CAL_MARGIN_MM, 29.5, "Then measure the line and the square with a ruler.", 3.1);
 
-  /* 100 mm ruler: the one measurement everything else follows from */
+  /* the ruler: the measurement everything else follows from */
   const rulerY = px(42);
   ctx.strokeStyle = ink;
   ctx.lineWidth = px(0.25);
   ctx.beginPath();
   ctx.moveTo(px(CAL_MARGIN_MM), rulerY);
-  ctx.lineTo(px(CAL_MARGIN_MM + 100), rulerY);
-  for (let i = 0; i <= 20; i++) {
-    const x = px(CAL_MARGIN_MM + i * 5);
+  ctx.lineTo(px(CAL_MARGIN_MM + CAL_RULER_MM), rulerY);
+  for (let mark = 0; mark <= CAL_RULER_MM; mark += 5) {
+    const x = px(CAL_MARGIN_MM + mark);
     ctx.moveTo(x, rulerY);
-    ctx.lineTo(x, rulerY - px(i % 2 === 0 ? 4 : 2.4));
+    ctx.lineTo(x, rulerY - px(mark % 10 === 0 ? 4 : 2.4));
   }
   ctx.stroke();
 
-  ctx.fillStyle = ink;
-  ctx.font = `${px(2.9)}px ${sans}`;
   ctx.textAlign = "center";
-  for (let mark = 0; mark <= 100; mark += 10) {
-    ctx.fillText(String(mark), px(CAL_MARGIN_MM + mark), rulerY + px(5.2));
+  for (let mark = 0; mark <= CAL_RULER_MM; mark += 10) {
+    write(CAL_MARGIN_MM + mark, 47.2, String(mark), 2.9, ink);
   }
   ctx.textAlign = "left";
+  write(CAL_MARGIN_MM, 54, `This line measures ${CAL_RULER_MM} mm end to end.`);
 
-  ctx.fillStyle = mute;
-  ctx.font = `${px(3)}px ${sans}`;
-  ctx.fillText("This line measures 100 mm end to end.", px(CAL_MARGIN_MM), px(54));
-
-  /* the square catches a printer that stretches one axis only */
-  const sqX = px(CAL_MARGIN_MM);
-  const sqY = px(62);
-  const sqS = px(50);
+  /* a square catches a printer that stretches one axis only */
+  const square = px(CAL_SQUARE_MM);
   ctx.strokeStyle = ink;
   ctx.lineWidth = px(0.35);
-  ctx.strokeRect(sqX, sqY, sqS, sqS);
-  ctx.fillStyle = mute;
-  ctx.fillText("50 mm square", sqX + px(2.5), sqY + px(6));
+  ctx.strokeRect(px(CAL_MARGIN_MM), px(62), square, square);
+  write(CAL_MARGIN_MM + 2.5, 68, `${CAL_SQUARE_MM} mm square`);
 
-  ctx.fillStyle = mute;
-  ctx.fillText(
-    `Stamp at ${plan.tileMm.toFixed(1)} × ${plan.tileHmm.toFixed(1)} mm`,
-    px(10),
-    px(121),
-  );
+  write(CAL_MARGIN_MM, 121, `Stamp at ${plan.tileMm.toFixed(1)} × ${plan.tileHmm.toFixed(1)} mm`);
   ctx.fillStyle = ink;
   ctx.font = `600 ${px(3.3)}px ${sans}`;
   ctx.fillText(
     `Cut window: ${plan.winMm.toFixed(1)} × ${plan.winHmm.toFixed(1)} mm`,
-    px(10),
+    px(CAL_MARGIN_MM),
     px(126.5),
   );
 
   /* the stamp and its window at true print size */
-  const tileX = px(10);
+  const tileX = px(CAL_MARGIN_MM);
   const tileY = px(plan.tileTop);
   const tileW = px(plan.tileMm);
   const tileH = px(plan.tileHmm);
@@ -1013,19 +1007,17 @@ export function renderCalibration({ state, mm = 40, dpi = PRINT_DPI }) {
   const winH = px(plan.winHmm);
   const winX = tileX + (tileW - winW) / 2;
   const winY = tileY + (tileH - winH) / 2;
-
   ctx.fillStyle = "rgba(104,195,165,.14)";
   ctx.fillRect(winX, winY, winW, winH);
   ctx.strokeStyle = ink;
   ctx.lineWidth = px(0.45);
   ctx.strokeRect(winX, winY, winW, winH);
 
-  ctx.fillStyle = mute;
-  ctx.font = `${px(2.8)}px ${sans}`;
-  ctx.fillText(
-    "Solid: the cut window at real size · dashed: the stamp · 300 dpi.",
-    px(10),
-    px(plan.cardHmm - 6),
+  write(
+    CAL_MARGIN_MM,
+    plan.cardHmm - 6,
+    `Solid: the cut window at real size · dashed: the stamp · ${plan.dpi} dpi.`,
+    2.8,
   );
 
   return { canvas: out, plan };

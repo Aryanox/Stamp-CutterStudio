@@ -460,7 +460,7 @@ function paintPhoto(ctx, state, image, { showHandles = false } = {}) {
   ctx.restore();
 }
 
-function paintStamp(ctx, state, image, { selectedId = null } = {}) {
+function paintStamp(ctx, state, image, { selectedId = null, align = false } = {}) {
   const g = geometry(state);
   const { W, H, sw, sh, r } = g;
   const angleRad = (state.rotation * Math.PI) / 180;
@@ -471,16 +471,22 @@ function paintStamp(ctx, state, image, { selectedId = null } = {}) {
     ctx.clearRect(0, 0, W, H);
   }
 
-  const tx = (W - sw) / 2;
-  const ty = (H - sh) / 2;
+  /*
+   * Aligned, the piece sits exactly where the cut window sits, so the stamp pane
+   * and the photo pane below it line up: the stamp reads as lifted off the print.
+   */
+  const tx = align ? g.hx - sw / 2 : (W - sw) / 2;
+  const ty = align ? g.hy - sh / 2 : (H - sh) / 2;
+  const px = tx + sw / 2;
+  const py = ty + sh / 2;
   const hx0 = g.hx - sw / 2;
   const hy0 = g.hy - sh / 2;
   const piece = stampPath(tx, ty, sw, sh, r);
 
   ctx.save();
-  ctx.translate(W / 2, H / 2);
+  ctx.translate(px, py);
   ctx.rotate(angleRad);
-  ctx.translate(-W / 2, -H / 2);
+  ctx.translate(-px, -py);
 
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,.45)";
@@ -589,6 +595,8 @@ export function renderExportCanvas({
   bleedPx = 0,
 }) {
   const includePostmarks = kind === "stamp";
+  /* "both" is the pair as one file: the stamp pane stacked over the photo pane */
+  const stacked = kind === "both";
   /* a cutout is the whole photo with a window in it, so trimming would crop it
      down to the window and drop the photo the window was cut from */
   const bounds =
@@ -599,7 +607,7 @@ export function renderExportCanvas({
 
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(bounds.w * scale) + bleed * 2);
-  out.height = Math.max(1, Math.round(bounds.h * scale) + bleed * 2);
+  out.height = Math.max(1, Math.round(bounds.h * scale * (stacked ? 2 : 1)) + bleed * 2);
 
   const ctx = out.getContext("2d");
   /* the bleed ring repeats the paper tint, so a cut line can drift without white */
@@ -610,7 +618,11 @@ export function renderExportCanvas({
   ctx.setTransform(scale, 0, 0, scale, -bounds.x * scale + bleed, -bounds.y * scale + bleed);
 
   if (kind === "stamp") paintStamp(ctx, state, image);
-  else paintPhoto(ctx, state, image);
+  else if (stacked) {
+    paintStamp(ctx, state, image, { align: true });
+    ctx.translate(0, CANVAS_H);
+    paintPhoto(ctx, state, image);
+  } else paintPhoto(ctx, state, image);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return out;

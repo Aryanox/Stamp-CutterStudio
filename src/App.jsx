@@ -1231,6 +1231,12 @@ export default function App() {
     w: Math.max(1, Math.round(CANVAS_W * cutoutScale)),
     h: Math.max(1, Math.round(CANVAS_H * cutoutScale)),
   };
+  /* the combined image stacks the stamp pane over the whole photo pane */
+  const bothScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(CANVAS_W, CANVAS_H * 2));
+  const bothSides = {
+    w: Math.max(1, Math.round(CANVAS_W * bothScale)),
+    h: Math.max(1, Math.round(CANVAS_H * 2 * bothScale)),
+  };
   const exportSides = {
     w: Math.max(1, Math.round(frameBounds.w * exportScale)),
     h: Math.max(1, Math.round(frameBounds.h * exportScale)),
@@ -1272,7 +1278,7 @@ export default function App() {
       image: await exportImage(),
       kind,
       trim: exportOpts.trim,
-      scale: kind === "photo" ? cutoutScale : exportScale,
+      scale: kind === "photo" ? cutoutScale : kind === "both" ? bothScale : exportScale,
     });
 
   const downloadStamp = async () => {
@@ -1286,22 +1292,14 @@ export default function App() {
   };
 
   /*
-   * Two images, two files: each canvas is encoded and released before the next
-   * is painted, so only one full-resolution canvas is alive at a time. The
-   * second download waits a beat for the first, because a second click in the
-   * same tick is the one browsers drop.
+   * Both as one file, the way the pair is meant to be seen: the stamp on its
+   * paper above the print it was lifted from. One download, because a second
+   * click in the same tick is the one browsers drop.
    */
   const downloadBoth = async () => {
-    const stampBlob = await canvasPng(await buildCanvas("stamp"));
-    const cutoutBlob = await canvasPng(await buildCanvas("photo"));
-    if (!stampBlob || !cutoutBlob) {
-      showToast("One of the two PNGs couldn’t be encoded — try each download separately.", true);
-      return;
-    }
-    saveBlob(stampBlob, `${baseName()}-stamp.png`);
-    await new Promise((resolve) => window.setTimeout(resolve, 400));
-    saveBlob(cutoutBlob, `${baseName()}-cutout.png`);
-    showToast("Saved the stamp and the photo cutout as two PNGs.");
+    const saved = await saveCanvas(await buildCanvas("both"), `${baseName()}-stamp-and-cutout.png`);
+    if (saved)
+      showToast(`Saved the stamp and the cutout as one PNG — ${bothSides.w} × ${bothSides.h} px.`);
   };
 
   const downloadSheet = async () => {
@@ -2066,6 +2064,9 @@ export default function App() {
         <p className="hint">
           Cutout PNG: {cutoutSides.w} × {cutoutSides.h} px — the whole photo with the stamp window
           cut into it.
+        </p>
+        <p className="hint">
+          Both PNG: {bothSides.w} × {bothSides.h} px — the stamp above the photo, as one image.
         </p>
         {printCapped && (
           <p className="hint warn">

@@ -11,6 +11,7 @@ import {
   cutHandles,
   geometry,
   hitsPiece,
+  pairLayout,
   pieceBounds,
   postmarkLayout,
   renderExportCanvas,
@@ -28,6 +29,7 @@ import {
   saveSession,
   saveTheme,
 } from "./lib/storage.js";
+import { describeChange, jumpStep, recordStep, redoStep, undoStep } from "./lib/history.js";
 
 const SHAPES = [
   { label: "Landscape", value: 1.3333 },
@@ -72,16 +74,30 @@ const HANDLE_HIT = 34;
 
 const SAMPLE_NOTE = "Sample loaded. Drag photo preview to adjust cutout.";
 
-const MAX_HISTORY = 60;
-
 /* travel (px) a finger needs before we call it a drag rather than a scroll */
 const TOUCH_SLOP = 8;
 
 /* browsers refuse canvases much beyond this on either axis */
 const MAX_EXPORT_PX = 8192;
 
-const EXPORT_DEFAULTS = { trim: true, scale: 2, print: false, mm: 40, dpi: 300 };
+const EXPORT_DEFAULTS = {
+  trim: true,
+  scale: 2,
+  print: false,
+  mm: 40,
+  dpi: 300,
+  /* the pair ships at a shareable size unless the full resolution is asked for */
+  pairSize: "share",
+  pairGap: 0,
+  pierce: false,
+};
 const SHEET_DEFAULTS = { page: "a4", mm: 40, bleed: 0 };
+
+/* enough photos to be useful, few enough decoded copies to hold at once */
+const BATCH_MAX = 12;
+
+/* the pair preview in the panel is painted at this width */
+const THUMB_W = 180;
 
 const makeId = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -89,28 +105,6 @@ const makeId = () =>
     : `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 
 const canvasClass = (...extra) => extra.filter(Boolean).join(" ") || undefined;
-
-/* history entries are labelled by what actually changed */
-const CHANGE_LABELS = {
-  rotation: "Stamp rotation",
-  shape: "Stamp aspect",
-  size: "Stamp scale",
-  perf: "Tooth density",
-  paper: "Paper tint",
-  bg: "Background",
-  cx: "Position",
-  cy: "Position",
-  frame: "Framing",
-  tone: "Photo tone",
-  postmarks: "Postmarks",
-};
-
-const describeChange = (prev, next) => {
-  const keys = Object.keys(next).filter((key) => next[key] !== prev[key]);
-  if (!keys.length) return "Change";
-  const labels = [...new Set(keys.map((key) => CHANGE_LABELS[key] || key))];
-  return labels.slice(0, 2).join(" + ") + (labels.length > 2 ? "…" : "");
-};
 
 function canvasBlob(source, type = "image/jpeg", quality = 0.92) {
   return new Promise((resolve) => {
@@ -171,6 +165,42 @@ async function preparePhoto(file) {
   bitmap.close?.();
   const blob = await canvasBlob(canvas);
   return { el: canvas, blob: blob || file, file, downscaled: true };
+}
+
+/*
+ * What the pair file will be, painted small and refreshed only once the look
+ * settles: repainting it on every drag frame would cost more than the previews.
+ */
+function PairThumb({ state, image, gap, pierce, sides }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !image) return undefined;
+    const timer = window.setTimeout(() => {
+      const canvas = renderExportCanvas({
+        state,
+        image,
+        kind: "both",
+        scale: THUMB_W / CANVAS_W,
+        gap,
+        pierce,
+      });
+      el.width = canvas.width;
+      el.height = canvas.height;
+      el.getContext("2d").drawImage(canvas, 0, 0);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [state, image, gap, pierce]);
+
+  return (
+    <figure className="pair-thumb">
+      <canvas ref={ref} width={THUMB_W} height={THUMB_W * 2.5} aria-hidden="true" />
+      <figcaption>
+        Pair file · {sides.width} × {sides.height} px
+      </figcaption>
+    </figure>
+  );
 }
 
 /* a collapsible chapter of the controls panel */
@@ -288,8 +318,12 @@ export default function App() {
     export: true,
     sheet: false,
     presets: false,
+    batch: false,
   });
   const [toast, setToast] = useState(null);
+  const [nudgeNote, setNudgeNote] = useState("");
+  const [batch, setBatch] = useState(() => []);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const photoRef = useRef(null);
   const stampRef = useRef(null);
@@ -298,6 +332,7 @@ export default function App() {
   const stampRefState = useRef(stamp);
   const ratioRef = useRef(ratio);
   const presetFileRef = useRef(null);
+  const batchFileRef = useRef(null);
   const exportImageRef = useRef({ file: null, el: null });
 
   const releaseExportImage = useCallback(() => {
@@ -315,6 +350,7 @@ export default function App() {
   const lastPostmarksRef = useRef(null);
   const imageElRef = useRef(image.el);
   const exportTimerRef = useRef(0);
+  const pierceRef = useRef(exportOpts.pierce);
   const rafRef = useRef(0);
   const toastTimer = useRef(0);
   const imageIdsRef = useRef({ map: new WeakMap(), next: 1 });
@@ -323,6 +359,7 @@ export default function App() {
   stampRefState.current = stamp;
   ratioRef.current = ratio;
   imageNameRef.current = image.name;
+  pierceRef.current = exportOpts.pierce;
 
   /*
    * Feedback used to live inside the panel, which on a phone is a sheet that is
@@ -415,6 +452,7 @@ export default function App() {
       state.tone?.brightness,
       state.tone?.contrast,
       state.tone?.saturation,
+      pierceRef.current ? "pierce" : "paper",
     ].join("|");
     const stampKey = [
       id,
@@ -448,6 +486,7 @@ export default function App() {
       image: image.el,
       selectedId: selectedPostmark,
       showHandles: true,
+      pierce: pierceRef.current,
     });
     drawKeysRef.current = {
       photo: drawPhoto ? photoKey : drawKeysRef.current.photo,
@@ -471,7 +510,8 @@ export default function App() {
       rafRef.current = 0;
       drawNow();
     });
-  }, [stamp, drawNow]);
+    /* the window fill is an export option, but the preview has to show it */
+  }, [stamp, drawNow, exportOpts.pierce]);
 
   useEffect(
     () => () => {
@@ -607,14 +647,18 @@ export default function App() {
     if (!next || next === current) return;
 
     const now = Date.now();
-    const gap = now - lastChangeRef.current;
-    if (!coalesce || gap > 450) {
-      historyRef.current = [
-        ...historyRef.current.slice(-(MAX_HISTORY - 1)),
-        { state: current, label: describeChange(current, next) },
-      ];
-      redoRef.current = [];
-      setUndoCount(historyRef.current.length);
+    const { past, future, recorded } = recordStep({
+      past: historyRef.current,
+      future: redoRef.current,
+      state: current,
+      label: describeChange(current, next),
+      coalesce,
+      gap: now - lastChangeRef.current,
+    });
+    if (recorded) {
+      historyRef.current = past;
+      redoRef.current = future;
+      setUndoCount(past.length);
       setRedoCount(0);
     }
     lastChangeRef.current = now;
@@ -622,56 +666,51 @@ export default function App() {
     setStamp(next);
   }, []);
 
-  const undo = useCallback(() => {
-    const past = historyRef.current;
-    if (!past.length) return;
-    const step = past[past.length - 1];
-    historyRef.current = past.slice(0, -1);
-    redoRef.current = [
-      { state: stampRefState.current, label: step.label },
-      ...redoRef.current,
-    ].slice(0, MAX_HISTORY);
+  /* every stack move comes from src/lib/history.js, so the rules have tests */
+  const applyStep = useCallback((step) => {
+    if (!step) return;
+    historyRef.current = step.past;
+    redoRef.current = step.future;
     lastChangeRef.current = Date.now();
-    setUndoCount(historyRef.current.length);
-    setRedoCount(redoRef.current.length);
+    setUndoCount(step.past.length);
+    setRedoCount(step.future.length);
     stampRefState.current = step.state;
     setStamp(step.state);
   }, []);
+
+  const undo = useCallback(() => {
+    applyStep(
+      undoStep({
+        past: historyRef.current,
+        future: redoRef.current,
+        current: stampRefState.current,
+      }),
+    );
+  }, [applyStep]);
 
   const redo = useCallback(() => {
-    const future = redoRef.current;
-    if (!future.length) return;
-    const [step, ...rest] = future;
-    historyRef.current = [
-      ...historyRef.current.slice(-(MAX_HISTORY - 1)),
-      { state: stampRefState.current, label: step.label },
-    ];
-    redoRef.current = rest;
-    lastChangeRef.current = Date.now();
-    setUndoCount(historyRef.current.length);
-    setRedoCount(rest.length);
-    stampRefState.current = step.state;
-    setStamp(step.state);
-  }, []);
+    applyStep(
+      redoStep({
+        past: historyRef.current,
+        future: redoRef.current,
+        current: stampRefState.current,
+      }),
+    );
+  }, [applyStep]);
 
-  /* jumping to a row in the history list is an undo of everything above it */
-  const jumpTo = useCallback((index) => {
-    const past = historyRef.current;
-    const target = past[index];
-    if (!target) return;
-    const newer = past.slice(index + 1).reverse();
-    redoRef.current = [
-      { state: stampRefState.current, label: target.label },
-      ...newer,
-      ...redoRef.current,
-    ].slice(0, MAX_HISTORY);
-    historyRef.current = past.slice(0, index);
-    lastChangeRef.current = Date.now();
-    setUndoCount(historyRef.current.length);
-    setRedoCount(redoRef.current.length);
-    stampRefState.current = target.state;
-    setStamp(target.state);
-  }, []);
+  const jumpTo = useCallback(
+    (index) => {
+      applyStep(
+        jumpStep({
+          past: historyRef.current,
+          future: redoRef.current,
+          current: stampRefState.current,
+          index,
+        }),
+      );
+    },
+    [applyStep],
+  );
 
   const setTone = (patch) =>
     commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE, ...prev.tone, ...patch } }), {
@@ -1143,14 +1182,11 @@ export default function App() {
     }[event.key];
     if (!delta) return;
     event.preventDefault();
-    commit(
-      (prev) => ({
-        ...prev,
-        cx: clampUnit(prev.cx + delta[0]),
-        cy: clampUnit(prev.cy + delta[1]),
-      }),
-      { coalesce: true },
-    );
+    const cx = clampUnit(stampRefState.current.cx + delta[0]);
+    const cy = clampUnit(stampRefState.current.cy + delta[1]);
+    commit((prev) => ({ ...prev, cx, cy }), { coalesce: true });
+    /* a keyboard nudge changes nothing on screen for a screen reader: say it */
+    setNudgeNote(`Cut window at ${Math.round(cx * 100)}% across, ${Math.round(cy * 100)}% down.`);
   };
 
   const nudgePostmark = (event) => {
@@ -1196,14 +1232,14 @@ export default function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 20000);
   };
 
-  const canvasPng = (canvas) =>
+  const canvasPng = (canvas, { quiet = false } = {}) =>
     new Promise((resolve) => {
       if (!canvas) {
         resolve(null);
         return;
       }
       canvas.toBlob((blob) => {
-        if (!blob) showToast("That PNG couldn’t be encoded — try a smaller size.", true);
+        if (!blob && !quiet) showToast("That PNG couldn’t be encoded — try a smaller size.", true);
         resolve(blob);
       }, "image/png");
     });
@@ -1224,25 +1260,31 @@ export default function App() {
   const frameBounds = exportOpts.trim ? trimBounds : { w: CANVAS_W, h: CANVAS_H };
   const printPx = ((exportOpts.mm / 25.4) * exportOpts.dpi) / 1;
   const wantedScale = exportOpts.print ? printPx / Math.max(1, frameBounds.w) : exportOpts.scale;
+  /* a print size describes the trimmed stamp tile; a pane is always a full frame */
+  const paneWanted = exportOpts.print ? exportOpts.scale : wantedScale;
   const exportScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(frameBounds.w, frameBounds.h));
   /* the cutout is always the whole photo frame, so it is capped against that */
-  const cutoutScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(CANVAS_W, CANVAS_H));
+  const cutoutScale = Math.min(paneWanted, MAX_EXPORT_PX / Math.max(CANVAS_W, CANVAS_H));
   const cutoutSides = {
     w: Math.max(1, Math.round(CANVAS_W * cutoutScale)),
     h: Math.max(1, Math.round(CANVAS_H * cutoutScale)),
   };
-  /* the combined image stacks the stamp pane over the whole photo pane */
-  const bothScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(CANVAS_W, CANVAS_H * 2));
-  const bothSides = {
-    w: Math.max(1, Math.round(CANVAS_W * bothScale)),
-    h: Math.max(1, Math.round(CANVAS_H * 2 * bothScale)),
-  };
+  /*
+   * The pair defaults to a shareable 1080 px wide image: two panes at 2× is a
+   * 4.7 MB PNG, which most chat apps refuse. "Full" follows the resolution above.
+   */
+  const pairGap = Math.max(0, exportOpts.pairGap);
+  const pairWanted = exportOpts.pairSize === "share" ? Math.min(1, paneWanted) : paneWanted;
+  const bothScale = Math.min(Math.max(0.05, pairWanted), MAX_EXPORT_PX / (CANVAS_H * 2 + pairGap));
+  const bothSides = pairLayout({ scale: bothScale, gap: pairGap });
   const exportSides = {
     w: Math.max(1, Math.round(frameBounds.w * exportScale)),
     h: Math.max(1, Math.round(frameBounds.h * exportScale)),
   };
   const printHeightMm = (exportOpts.mm * frameBounds.h) / Math.max(1, frameBounds.w);
   const printCapped = exportOpts.print && wantedScale > exportScale + 0.001;
+  const cutoutCapped = paneWanted > cutoutScale + 0.001;
+  const bothCapped = pairWanted > bothScale + 0.001;
 
   /*
    * The preview draws the 2000 px copy, but an export must not upscale it: the
@@ -1272,34 +1314,158 @@ export default function App() {
     }
   };
 
-  const buildCanvas = async (kind) =>
+  const scaleFor = (kind) =>
+    kind === "photo" ? cutoutScale : kind === "both" ? bothScale : exportScale;
+
+  const buildCanvas = async (kind, factor = 1) =>
     renderExportCanvas({
       state: stamp,
       image: await exportImage(),
       kind,
       trim: exportOpts.trim,
-      scale: kind === "photo" ? cutoutScale : kind === "both" ? bothScale : exportScale,
+      scale: scaleFor(kind) * factor,
+      gap: pairGap,
+      pierce: exportOpts.pierce && kind !== "stamp",
     });
 
+  /*
+   * A phone can refuse a canvas the size of a full-resolution pair, and toBlob
+   * answers with null instead of throwing. Half size is still a usable image, so
+   * an export falls back to it rather than failing outright.
+   */
+  const saveBuilt = async (kind, filename) => {
+    let blob = await canvasPng(await buildCanvas(kind), { quiet: true });
+    let halved = false;
+    if (!blob) {
+      blob = await canvasPng(await buildCanvas(kind, 0.5), { quiet: true });
+      halved = true;
+    }
+    if (!blob) {
+      showToast("This browser couldn’t encode that PNG, even at half size.", true);
+      return { ok: false, halved };
+    }
+    saveBlob(blob, filename);
+    return { ok: true, halved };
+  };
+
+  const halfSizeNote = "Saved at half size — the full-size PNG was too big for this browser.";
+
   const downloadStamp = async () => {
-    const saved = await saveCanvas(await buildCanvas("stamp"), `${baseName()}-stamp.png`);
-    if (saved) showToast(`Saved ${exportSides.w} × ${exportSides.h} px PNG.`);
+    const { ok, halved } = await saveBuilt("stamp", `${baseName()}-stamp.png`);
+    if (!ok) return;
+    showToast(halved ? halfSizeNote : `Saved ${exportSides.w} × ${exportSides.h} px PNG.`);
   };
 
   const downloadPhoto = async () => {
-    const saved = await saveCanvas(await buildCanvas("photo"), `${baseName()}-cutout.png`);
-    if (saved) showToast(`Saved the photo cutout PNG — ${cutoutSides.w} × ${cutoutSides.h} px.`);
+    const { ok, halved } = await saveBuilt("photo", `${baseName()}-cutout.png`);
+    if (!ok) return;
+    showToast(
+      halved
+        ? halfSizeNote
+        : `Saved the photo cutout PNG — ${cutoutSides.w} × ${cutoutSides.h} px.`,
+    );
   };
 
   /*
-   * Both as one file, the way the pair is meant to be seen: the stamp on its
-   * paper above the print it was lifted from. One download, because a second
-   * click in the same tick is the one browsers drop.
+   * The pair as one file, the way it is meant to be seen: the stamp on its paper
+   * above the print it was lifted from. One download, because a second click in
+   * the same tick is the one browsers drop.
    */
-  const downloadBoth = async () => {
-    const saved = await saveCanvas(await buildCanvas("both"), `${baseName()}-stamp-and-cutout.png`);
-    if (saved)
-      showToast(`Saved the stamp and the cutout as one PNG — ${bothSides.w} × ${bothSides.h} px.`);
+  const downloadPair = async () => {
+    const { ok, halved } = await saveBuilt("both", `${baseName()}-stamp-and-cutout.png`);
+    if (!ok) return;
+    showToast(
+      halved
+        ? halfSizeNote
+        : `Saved the pair as one PNG — ${bothSides.width} × ${bothSides.height} px.`,
+    );
+  };
+
+  /* ---------------------------------------------------------------- batch -- */
+
+  const batchPairName = (item) =>
+    `${(item.name || "photo").replace(/\.[^.]+$/, "")}-stamp-and-cutout.png`;
+
+  /* the same look, rendered for another photo: the batch never touches the look */
+  const pairBlobFor = (el) =>
+    canvasPng(
+      renderExportCanvas({
+        state: stamp,
+        image: el,
+        kind: "both",
+        scale: bothScale,
+        gap: pairGap,
+        pierce: exportOpts.pierce,
+      }),
+      { quiet: true },
+    );
+
+  const addBatchFiles = async (files) => {
+    const list = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
+    if (!list.length) {
+      showToast("Those files aren’t images the browser can open.", true);
+      return;
+    }
+    const room = Math.max(0, BATCH_MAX - batch.length);
+    if (!room) {
+      showToast(`The batch holds ${BATCH_MAX} photos — remove one to add another.`, true);
+      return;
+    }
+    const loaded = [];
+    for (const file of list.slice(0, room)) {
+      const prepared = await preparePhoto(file);
+      if (!prepared?.el) continue;
+      loaded.push({ id: makeId(), name: file.name, el: prepared.el });
+    }
+    if (!loaded.length) {
+      showToast("Those photos couldn’t be decoded. JPEG, PNG or WebP work best.", true);
+      return;
+    }
+    setBatch((prev) => [...prev, ...loaded]);
+    showToast(
+      `Added ${loaded.length} photo${loaded.length === 1 ? "" : "s"} to the batch.` +
+        (list.length > loaded.length ? ` Skipped ${list.length - loaded.length}.` : ""),
+    );
+  };
+
+  const removeBatchPhoto = (id) => {
+    setBatch((prev) => {
+      const gone = prev.find((item) => item.id === id);
+      if (gone && typeof gone.el.close === "function") gone.el.close();
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const downloadBatchOne = async (item) => {
+    const blob = await pairBlobFor(item.el);
+    if (!blob) {
+      showToast("That pair couldn’t be encoded — try a smaller pair size.", true);
+      return;
+    }
+    saveBlob(blob, batchPairName(item));
+    showToast(`Saved ${batchPairName(item)} — ${bothSides.width} × ${bothSides.height} px.`);
+  };
+
+  /* one click per file: a burst of downloads in one tick is what browsers drop */
+  const downloadBatch = async () => {
+    if (!batch.length || batchBusy) return;
+    setBatchBusy(true);
+    let saved = 0;
+    for (const item of batch) {
+      const blob = await pairBlobFor(item.el);
+      if (blob) {
+        saveBlob(blob, batchPairName(item));
+        saved++;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 600));
+    }
+    setBatchBusy(false);
+    showToast(
+      saved
+        ? `Saved ${saved} pair${saved === 1 ? "" : "s"} at ${bothSides.width} × ${bothSides.height} px.`
+        : "None of those pairs could be encoded.",
+      !saved,
+    );
   };
 
   const downloadSheet = async () => {
@@ -2054,6 +2220,58 @@ export default function App() {
           </div>
         )}
 
+        <span className="lab">Pair File</span>
+        <div className="seg" role="group" aria-label="Pair resolution">
+          <button
+            type="button"
+            aria-pressed={exportOpts.pairSize === "share"}
+            onClick={() => setExportOpts((opts) => ({ ...opts, pairSize: "share" }))}
+          >
+            Share
+          </button>
+          <button
+            type="button"
+            aria-pressed={exportOpts.pairSize === "full"}
+            onClick={() => setExportOpts((opts) => ({ ...opts, pairSize: "full" }))}
+          >
+            Full
+          </button>
+        </div>
+
+        <label className="lab" htmlFor="pairGap">
+          Pair Gap: <span>{pairGap} px</span>
+        </label>
+        <input
+          id="pairGap"
+          type="range"
+          min="0"
+          max="80"
+          step="4"
+          value={pairGap}
+          aria-valuetext={`${pairGap} pixel gap`}
+          onChange={(event) =>
+            setExportOpts((opts) => ({ ...opts, pairGap: Number(event.target.value) }))
+          }
+        />
+
+        <span className="lab">Cut Window</span>
+        <div className="seg" role="group" aria-label="Cut window fill">
+          <button
+            type="button"
+            aria-pressed={!exportOpts.pierce}
+            onClick={() => setExportOpts((opts) => ({ ...opts, pierce: false }))}
+          >
+            Paper
+          </button>
+          <button
+            type="button"
+            aria-pressed={exportOpts.pierce}
+            onClick={() => setExportOpts((opts) => ({ ...opts, pierce: true }))}
+          >
+            Transparent
+          </button>
+        </div>
+
         <p className="hint">
           Stamp PNG: {exportSides.w} × {exportSides.h} px
           {exportOpts.trim ? " (cropped)" : ""}
@@ -2066,11 +2284,30 @@ export default function App() {
           cut into it.
         </p>
         <p className="hint">
-          Both PNG: {bothSides.w} × {bothSides.h} px — the stamp above the photo, as one image.
+          Pair PNG: {bothSides.width} × {bothSides.height} px — the stamp above the photo, as one
+          image.
         </p>
+        <PairThumb
+          state={stamp}
+          image={image.el}
+          gap={pairGap}
+          pierce={exportOpts.pierce}
+          sides={bothSides}
+        />
         {printCapped && (
           <p className="hint warn">
-            Capped at {MAX_EXPORT_PX} px — lower the width or DPI for the size you asked for.
+            Stamp capped at {MAX_EXPORT_PX} px — lower the width or DPI for the size you asked for.
+          </p>
+        )}
+        {cutoutCapped && (
+          <p className="hint warn">
+            Cutout capped at {MAX_EXPORT_PX} px tall — it is always the whole photo frame.
+          </p>
+        )}
+        {bothCapped && (
+          <p className="hint warn">
+            Pair capped at {MAX_EXPORT_PX} px tall — choose Share, a smaller gap or a lower
+            resolution.
           </p>
         )}
 
@@ -2099,9 +2336,12 @@ export default function App() {
         <button className="btn ghost" type="button" onClick={downloadPhoto}>
           Download Photo Cutout
         </button>
-        <button className="btn ghost" type="button" onClick={downloadBoth}>
-          Download Both
+        <button className="btn ghost" type="button" onClick={downloadPair}>
+          Download Pair
         </button>
+        <p className="hint">
+          One file with the stamp above the photo — the pair, not two downloads.
+        </p>
       </Group>
 
       <Group
@@ -2174,6 +2414,76 @@ export default function App() {
         <button className="btn ghost" type="button" onClick={downloadSheet}>
           Download Print Sheet
         </button>
+      </Group>
+
+      <Group
+        id="batch"
+        title="Batch"
+        meta={batch.length ? `${batch.length} photo${batch.length === 1 ? "" : "s"}` : "none"}
+        open={openGroups.batch}
+        onToggle={() => toggleGroup("batch")}
+      >
+        <input
+          ref={batchFileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            addBatchFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
+        <button className="btn ghost" type="button" onClick={() => batchFileRef.current?.click()}>
+          Add Photos
+        </button>
+
+        {batch.length > 0 ? (
+          <div className="pm-list">
+            {batch.map((item) => (
+              <div className="pm-item" key={item.id}>
+                <span className="dot" style={{ background: "#68c3a5" }} />
+                <span className="pm-name" title={item.name}>
+                  {item.name}
+                </span>
+                <button
+                  type="button"
+                  className="pm-del"
+                  aria-label={`Save the pair for ${item.name}`}
+                  title="Save this pair"
+                  onClick={() => downloadBatchOne(item)}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  className="pm-del"
+                  aria-label={`Remove ${item.name} from the batch`}
+                  onClick={() => removeBatchPhoto(item.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="hint">
+            Add a few photos and each one gets this look at the pair size above — no re-setup per
+            file.
+          </p>
+        )}
+
+        {batch.length > 0 && (
+          <button className="btn ghost" type="button" onClick={downloadBatch} disabled={batchBusy}>
+            {batchBusy
+              ? "Saving pairs…"
+              : `Download ${batch.length} Pair${batch.length === 1 ? "" : "s"}`}
+          </button>
+        )}
+        <p className="hint">
+          One download per photo, {bothSides.width} × {bothSides.height} px each. Chrome may ask
+          once to allow multiple downloads.
+        </p>
       </Group>
 
       <Group
@@ -2461,6 +2771,11 @@ export default function App() {
           Controls
         </button>
       </div>
+
+      {/* the cut window moves with the arrow keys, so say where it is */}
+      <p className="sr-only" role="status" aria-live="polite">
+        {nudgeNote}
+      </p>
 
       {toast && (
         <div className={canvasClass("toast", toast.bad && "bad")} role="status">

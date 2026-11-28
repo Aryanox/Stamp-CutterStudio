@@ -1127,3 +1127,39 @@ select.text-input option {
   border-color: rgba(157, 54, 35, 0.45);
   color: #8d2f1d;
 }
+
+/* a small, true-to-export preview of the pair file */
+.pair-thumb {
+  margin: 0.35rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-start;
+}
+
+.pair-thumb canvas {
+  width: 168px !important;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  box-shadow: var(--card-shadow);
+}
+
+.pair-thumb figcaption {
+  margin: 0;
+  font-size: 0.72rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* visible to screen readers only: the keyboard nudge readout */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

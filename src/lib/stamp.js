@@ -410,50 +410,125 @@ function drawHandles(ctx, x, y, w, h, W) {
 }
 
 /*
+ * The paper window with its two shadows, painted once into a sprite. Neither
+ * shadow depends on where the window is, only on its size and shape, so a drag
+ * that moves the cut reuses the same pixels instead of re-running two blurs over
+ * the whole photo every frame.
+ */
+let windowCache = { key: "", canvas: null, pad: 0 };
+
+function windowSprite(state, g) {
+  const key = [g.sw.toFixed(2), g.sh.toFixed(2), g.r.toFixed(2), state.paper, state.rotation].join(
+    "|",
+  );
+  if (windowCache.key === key) return windowCache;
+
+  const pad = Math.ceil(g.W * 0.05);
+  const w = Math.ceil(g.sw + pad * 2);
+  const h = Math.ceil(g.sh + pad * 2);
+  const sprite = document.createElement("canvas");
+  sprite.width = w;
+  sprite.height = h;
+  const ctx = sprite.getContext("2d");
+  const hole = stampPath(pad, pad, g.sw, g.sh, g.r);
+
+  /* the shadow the paper throws onto the photo around the window */
+  ctx.save();
+  ctx.fillStyle = state.paper;
+  ctx.shadowColor = "rgba(0,0,0,.45)";
+  ctx.shadowBlur = g.W * 0.022;
+  ctx.shadowOffsetY = g.W * 0.008;
+  ctx.fill(hole);
+  ctx.restore();
+
+  /* the grain, then the soft inner shadow that seats the window into the print */
+  ctx.save();
+  ctx.clip(hole);
+  ctx.fillStyle = paperPattern(ctx);
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = "source-atop";
+  ctx.filter = `blur(${Math.max(2, Math.round(g.W * 0.006))}px)`;
+  ctx.strokeStyle = "rgba(0,0,0,.42)";
+  ctx.lineWidth = Math.max(6, g.W * 0.02);
+  ctx.stroke(hole);
+  ctx.restore();
+
+  windowCache = { key, canvas: sprite, pad };
+  return windowCache;
+}
+
+/*
+ * The photo layer only depends on the image, the framing and the tone, never on
+ * where the window is, so a preview keeps the drawn frame and blits it 1:1 each
+ * frame instead of scaling the upload again. Exports paint at their own scale and
+ * never use this copy.
+ */
+const photoCache = new WeakMap();
+
+function photoBase(state, image) {
+  if (!image) return null;
+  const frame = state.frame || DEFAULT_FRAME;
+  const key = [
+    CANVAS_W,
+    CANVAS_H,
+    frame.zoom ?? 1,
+    frame.rotate ?? 0,
+    frame.flipX ? 1 : 0,
+    state.tone?.brightness ?? DEFAULT_TONE.brightness,
+    state.tone?.contrast ?? DEFAULT_TONE.contrast,
+    state.tone?.saturation ?? DEFAULT_TONE.saturation,
+  ].join("|");
+
+  const cached = photoCache.get(image);
+  if (cached && cached.key === key) return cached.canvas;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = CANVAS_W;
+  canvas.height = CANVAS_H;
+  drawPhoto(canvas.getContext("2d"), image, 0, 0, state);
+  photoCache.set(image, { key, canvas });
+  return canvas;
+}
+
+/*
  * The cutout is the whole photo with a stamp-shaped window cut out of it: the
  * window is paper, so the pair reads as "stamp lifted off the print". Anything
  * that darkens the window (a black fill used only for its shadow) turns the
  * download into a black blob in viewers that ignore the fill rule, so the paper
  * is painted first and the shadows are drawn as strokes around it.
+ *
+ * With `pierce` the window is a real hole instead: the photo's alpha is cleared,
+ * so the cutout can be dropped onto any background.
  */
-function paintPhoto(ctx, state, image, { showHandles = false } = {}) {
+function paintPhoto(
+  ctx,
+  state,
+  image,
+  { showHandles = false, pierce = false, cacheBase = false } = {},
+) {
   const g = geometry(state);
   const { W, sw, sh, r } = g;
   const angleRad = (state.rotation * Math.PI) / 180;
-
-  ctx.clearRect(0, 0, W, g.H);
-  drawPhoto(ctx, image, 0, 0, state);
-
   const hx0 = g.hx - sw / 2;
   const hy0 = g.hy - sh / 2;
-  const hole = stampPath(hx0, hy0, sw, sh, r);
+  const base = cacheBase ? photoBase(state, image) : null;
+
+  ctx.clearRect(0, 0, W, g.H);
+  if (base) ctx.drawImage(base, 0, 0);
+  else drawPhoto(ctx, image, 0, 0, state);
 
   ctx.save();
   ctx.translate(g.hx, g.hy);
   ctx.rotate(angleRad);
   ctx.translate(-g.hx, -g.hy);
 
-  /* paper first, with the shadow it throws onto the photo around the window */
-  ctx.save();
-  ctx.fillStyle = state.paper;
-  ctx.shadowColor = "rgba(0,0,0,.45)";
-  ctx.shadowBlur = W * 0.022;
-  ctx.shadowOffsetY = W * 0.008;
-  ctx.fill(hole);
-  ctx.shadowColor = "transparent";
-  ctx.fillStyle = paperPattern(ctx);
-  ctx.fill(hole);
-  ctx.restore();
-
-  /* soft inner shadow so the window sits into the print instead of on top */
-  ctx.save();
-  ctx.clip(hole);
-  ctx.globalCompositeOperation = "source-atop";
-  ctx.filter = `blur(${Math.max(2, Math.round(W * 0.006))}px)`;
-  ctx.strokeStyle = "rgba(0,0,0,.42)";
-  ctx.lineWidth = Math.max(6, W * 0.02);
-  ctx.stroke(hole);
-  ctx.restore();
+  if (pierce) {
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fill(stampPath(hx0, hy0, sw, sh, r));
+  } else {
+    const sprite = windowSprite(state, g);
+    ctx.drawImage(sprite.canvas, hx0 - sprite.pad, hy0 - sprite.pad);
+  }
 
   if (showHandles) drawHandles(ctx, hx0, hy0, sw, sh, W);
 
@@ -515,8 +590,10 @@ export function renderStamp({
   image,
   selectedId = null,
   showHandles = false,
+  pierce = false,
 }) {
-  if (photoCtx) paintPhoto(photoCtx, state, image, { showHandles });
+  /* the live preview blits the cached frame; an export always redraws */
+  if (photoCtx) paintPhoto(photoCtx, state, image, { showHandles, pierce, cacheBase: true });
   if (stampCtx) paintStamp(stampCtx, state, image, { selectedId });
 }
 
@@ -586,6 +663,25 @@ export function pieceBounds(state, { includePostmarks = false } = {}) {
   return { x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
 }
 
+/*
+ * Where the two panes of a stacked export land, in output pixels. The gap is
+ * given in canvas pixels so a slider reads the same at every scale.
+ */
+export function pairLayout({ scale = 1, gap = 0, bleedPx = 0 } = {}) {
+  const bleed = Math.max(0, Math.round(bleedPx));
+  const paneW = Math.max(1, Math.round(CANVAS_W * scale));
+  const paneH = Math.max(1, Math.round(CANVAS_H * scale));
+  const gapPx = Math.max(0, Math.round(Math.max(0, gap) * scale));
+  return {
+    width: paneW + bleed * 2,
+    height: paneH * 2 + gapPx + bleed * 2,
+    paneW,
+    paneH,
+    gapPx,
+    bleed,
+  };
+}
+
 export function renderExportCanvas({
   state,
   image,
@@ -593,21 +689,48 @@ export function renderExportCanvas({
   trim = true,
   scale = 1,
   bleedPx = 0,
+  gap = 0,
+  pierce = false,
 }) {
   const includePostmarks = kind === "stamp";
   /* "both" is the pair as one file: the stamp pane stacked over the photo pane */
   const stacked = kind === "both";
+  const bleed = Math.max(0, Math.round(bleedPx));
+
+  if (stacked) {
+    const plan = pairLayout({ scale, gap, bleedPx: bleed });
+    const out = document.createElement("canvas");
+    out.width = plan.width;
+    out.height = plan.height;
+    const ctx = out.getContext("2d");
+
+    /*
+     * A single flat image cannot carry a transparent stamp pane: a look set to
+     * "Transparent" would leave the stamp floating over nothing, so the pair
+     * always gets its paper. The underlay also covers sub-pixel seams between
+     * the panes once the frame is scaled.
+     */
+    const paperState = state.bg === "paper" ? state : { ...state, bg: "paper" };
+    paintPaper(ctx, paperState.paper, 0, 0, out.width, out.height);
+
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    paintStamp(ctx, paperState, image, { align: true });
+    ctx.translate(0, CANVAS_H + Math.max(0, gap));
+    paintPhoto(ctx, state, image, { pierce });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return out;
+  }
+
   /* a cutout is the whole photo with a window in it, so trimming would crop it
      down to the window and drop the photo the window was cut from */
   const bounds =
     trim && kind === "stamp"
       ? pieceBounds(state, { includePostmarks })
       : { x: 0, y: 0, w: CANVAS_W, h: CANVAS_H };
-  const bleed = Math.max(0, Math.round(bleedPx));
 
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(bounds.w * scale) + bleed * 2);
-  out.height = Math.max(1, Math.round(bounds.h * scale * (stacked ? 2 : 1)) + bleed * 2);
+  out.height = Math.max(1, Math.round(bounds.h * scale) + bleed * 2);
 
   const ctx = out.getContext("2d");
   /* the bleed ring repeats the paper tint, so a cut line can drift without white */
@@ -618,11 +741,7 @@ export function renderExportCanvas({
   ctx.setTransform(scale, 0, 0, scale, -bounds.x * scale + bleed, -bounds.y * scale + bleed);
 
   if (kind === "stamp") paintStamp(ctx, state, image);
-  else if (stacked) {
-    paintStamp(ctx, state, image, { align: true });
-    ctx.translate(0, CANVAS_H);
-    paintPhoto(ctx, state, image);
-  } else paintPhoto(ctx, state, image);
+  else paintPhoto(ctx, state, image, { pierce });
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return out;

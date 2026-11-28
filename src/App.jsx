@@ -1651,6 +1651,10 @@ export default function App() {
   const activePostmark = stamp.postmarks.find((pm) => pm.id === selectedPostmark) || null;
   const frame = stamp.frame || DEFAULT_FRAME;
   const tone = { ...DEFAULT_TONE, ...(stamp.tone || {}) };
+  const toneIsDefault = Object.keys(DEFAULT_TONE).every((key) => tone[key] === DEFAULT_TONE[key]);
+  /* resetting the framing keeps the zoom, so only rotate and flip decide if it does anything */
+  const framingIsDefault =
+    frame.rotate === DEFAULT_FRAME.rotate && frame.flipX === DEFAULT_FRAME.flipX;
   const historySteps = historyRef.current;
   const touchHint =
     "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
@@ -1742,6 +1746,7 @@ export default function App() {
           <button
             className="btn ghost mini"
             type="button"
+            disabled={toneIsDefault}
             onClick={() => commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE } }))}
           >
             Reset Photo Tone
@@ -2134,6 +2139,7 @@ export default function App() {
             <button
               className="btn ghost mini"
               type="button"
+              disabled={framingIsDefault}
               onClick={() =>
                 commit((prev) => ({ ...prev, frame: { ...DEFAULT_FRAME, zoom: prev.frame.zoom } }))
               }
@@ -2623,22 +2629,6 @@ export default function App() {
         </div>
 
         <div className="row">
-          <button
-            className="btn ghost mini"
-            type="button"
-            onClick={undo}
-            disabled={undoCount === 0}
-          >
-            Undo
-          </button>
-          <button
-            className="btn ghost mini"
-            type="button"
-            onClick={redo}
-            disabled={redoCount === 0}
-          >
-            Redo
-          </button>
           <button className="btn ghost mini" type="button" onClick={resetAll}>
             Reset All
           </button>
@@ -2834,7 +2824,7 @@ export default function App() {
           Undo
         </button>
         <button type="button" className="primary" onClick={downloadStamp}>
-          Save
+          Stamp
         </button>
         <button type="button" onClick={() => setSheetOpen(true)}>
           Controls

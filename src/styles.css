@@ -119,7 +119,7 @@ a[href]:focus-visible {
 }
 
 .app {
-  /* transparent, and lifted above the fixed star field behind it */
+  /* keeps the document-sized background behind the app content */
   position: relative;
   z-index: 1;
   background: transparent;

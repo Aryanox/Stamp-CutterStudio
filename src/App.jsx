@@ -2467,9 +2467,8 @@ export default function App() {
 
   return (
     <>
-      {/* fixed behind everything; the Paper theme uses a light star palette */}
-      <SpaceBackground lightMode={theme === "paper"} />
       <main className="app">
+        <SpaceBackground lightMode={theme === "paper"} />
         <header>
           <div className="title-wrap">
             <h1>

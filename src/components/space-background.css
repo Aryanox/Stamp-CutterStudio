@@ -1,10 +1,8 @@
 .space-bg {
   --dot-rgb: 255, 255, 255;
-  position: fixed;
-  inset: 0 0 auto;
-  height: 100vh;
-  height: 100svh;
-  z-index: 0;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   overflow: hidden;
   pointer-events: none;
   background:

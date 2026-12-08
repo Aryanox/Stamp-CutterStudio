@@ -13,6 +13,21 @@ export const MIN_MARGIN = 0.06;
 export const MAX_MARGIN = 0.2;
 export const DEFAULT_MARGIN = 0.12;
 
+/*
+ * A layout canvas is sized from the photo, so a large upload could ask for a
+ * canvas a phone will not allocate. Every non-cut layout caps its long side.
+ */
+export const MAX_LAYOUT_PX = 2400;
+
+/* the postcard is always a landscape 3:2 card, whatever shape the photo is */
+export const POSTCARD_W = 1800;
+export const POSTCARD_H = 1200;
+
+export const LAYOUT_IDS = ["cut", "framed", "polaroid", "postcard"];
+
+export const clampMargin = (value) =>
+  Math.min(MAX_MARGIN, Math.max(MIN_MARGIN, Number.isFinite(value) ? value : DEFAULT_MARGIN));
+
 export function frameSize(state) {
   const wanted = Number(state?.ratio);
   const ratio =
@@ -50,33 +65,91 @@ export const DEFAULT_STATE = {
   frame: { ...DEFAULT_FRAME },
   tone: { ...DEFAULT_TONE },
   label: { ...DEFAULT_LABEL },
+  caption: "",
   postmarks: [],
 };
 
+/* the drawn size of a photo, whether it is an <img>, a bitmap or a canvas */
+export function imageSize(image) {
+  const width = image?.naturalWidth || image?.width || CANVAS_W;
+  const height = image?.naturalHeight || image?.height || CANVAS_H;
+  return { width: Math.max(1, width), height: Math.max(1, height) };
+}
+
+/* one even margin around the photo, shared by the framed card and its mini copy */
+export function framedInsets(state, W, H) {
+  const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
+  const innerW = Math.max(1, Math.round(W * (1 - 2 * margin)));
+  const innerH = Math.max(1, Math.round(H * (1 - 2 * margin)));
+  const innerX = (W - innerW) / 2;
+  const innerY = (H - innerH) / 2;
+  return { innerX, innerY, innerW, innerH, marginX: innerX, marginY: innerY };
+}
+
+/* the photo takes the whole card, inset by an even margin on all four sides */
 export function framedStampSize(state, image) {
-  const imageWidth = image?.naturalWidth || image?.width || frameSize(state).W;
-  const imageHeight = image?.naturalHeight || image?.height || frameSize(state).H;
-  const margin = Math.min(MAX_MARGIN, Math.max(MIN_MARGIN, state.margin ?? DEFAULT_MARGIN));
-  const scale = 1 / (1 - 2 * margin);
+  const { width: imageWidth, height: imageHeight } = imageSize(image);
+  const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
+  const inset = 1 / (1 - 2 * margin);
+  const scale = Math.min(inset, MAX_LAYOUT_PX / Math.max(imageWidth, imageHeight));
   const W = Math.max(1, Math.round(imageWidth * scale));
   const H = Math.max(1, Math.round(imageHeight * scale));
-  const marginX = (W - imageWidth) / 2;
-  const marginY = (H - imageHeight) / 2;
+  return { W, H, ...framedInsets(state, W, H) };
+}
+
+/*
+ * A polaroid is thin on three sides and deep at the bottom, with just enough
+ * transparent canvas around the card for its shadow to land on.
+ */
+export function polaroidStampSize(state, image) {
+  const { width: imageWidth, height: imageHeight } = imageSize(image);
+  const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
+  const side = Math.max(2, Math.round(imageWidth * margin));
+  const band = Math.max(Math.round(side * 2.2), Math.round((imageWidth + side * 2) * 0.13));
+  const cardW = imageWidth + side * 2;
+  const cardH = imageHeight + side + band;
+  const pad = Math.max(2, Math.round(cardW * 0.035));
+  const fit = Math.min(1, MAX_LAYOUT_PX / Math.max(cardW + pad * 2, cardH + pad * 2));
+  const px = (value) => Math.max(1, Math.round(value * fit));
+
+  const innerW = px(imageWidth);
+  const innerH = px(imageHeight);
+  const gapX = px(side);
+  const bandH = px(band);
+  const padPx = px(pad);
+  const cardWidth = innerW + gapX * 2;
+  const cardHeight = innerH + gapX + bandH;
 
   return {
-    W,
-    H,
-    innerX: marginX,
-    innerY: marginY,
-    innerW: imageWidth,
-    innerH: imageHeight,
-    marginX,
-    marginY,
+    W: cardWidth + padPx * 2,
+    H: cardHeight + padPx * 2,
+    pad: padPx,
+    cardX: padPx,
+    cardY: padPx,
+    cardW: cardWidth,
+    cardH: cardHeight,
+    innerX: padPx + gapX,
+    innerY: padPx + gapX,
+    innerW,
+    innerH,
+    band: bandH,
+    bandY: padPx + gapX + innerH,
   };
 }
 
+/* a real postcard is 3:2 landscape, whatever shape the photo is */
+export function postcardStampSize() {
+  return { W: POSTCARD_W, H: POSTCARD_H };
+}
+
+/* the canvas each layout draws onto, keyed by its state.layout id */
+export function layoutCanvasSize(layout, state, image) {
+  const entry = LAYOUTS[layout] || LAYOUTS.cut;
+  return entry.size(state, image);
+}
+
 export function stampCanvasSize(state, image) {
-  return state.layout === "framed" ? framedStampSize(state, image) : frameSize(state);
+  return layoutCanvasSize(state.layout, state, image);
 }
 
 export const POSTMARK_DEFAULTS = {
@@ -127,12 +200,23 @@ function paperPattern(ctx) {
   return pat;
 }
 
-function paintPaper(ctx, color, x, y, w, h) {
+/* the stock every layout prints on: a tint under a grain */
+export function drawPaper(ctx, color, x, y, w, h) {
   ctx.save();
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
   ctx.fillStyle = paperPattern(ctx);
   ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+/* one place where a layout's drop shadow is described */
+export function drawShadow(ctx, { color = "rgba(0, 0, 0, 0.35)", blur = 12, offsetY = 0 }, draw) {
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur = blur;
+  ctx.shadowOffsetY = offsetY;
+  draw();
   ctx.restore();
 }
 
@@ -170,6 +254,32 @@ export function createSampleImage() {
     g.fillStyle = rg;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
+
+  return c;
+}
+
+/*
+ * The layout picker paints four miniatures on every look change, so it gets its
+ * own tiny gradient instead of decoding the uploaded photo for a 56 px chip.
+ */
+export function createThumbImage() {
+  const c = document.createElement("canvas");
+  c.width = 120;
+  c.height = 150;
+  const g = c.getContext("2d");
+
+  const grad = g.createLinearGradient(0, 0, 0, 150);
+  grad.addColorStop(0, "#1c2b3f");
+  grad.addColorStop(0.45, "#6b6a86");
+  grad.addColorStop(0.72, "#d98d68");
+  grad.addColorStop(1, "#f4c99a");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 120, 150);
+
+  g.fillStyle = "rgba(255, 236, 210, 0.55)";
+  g.beginPath();
+  g.arc(78, 46, 13, 0, Math.PI * 2);
+  g.fill();
 
   return c;
 }
@@ -487,7 +597,7 @@ function drawPhoto(ctx, image, shiftX, shiftY, state) {
   ctx.restore();
 }
 
-function drawContainedPhoto(ctx, image, x, y, w, h, state) {
+export function drawPhotoContained(ctx, image, x, y, w, h, state) {
   if (!image) return;
   const iw = image.naturalWidth || image.width;
   const ih = image.naturalHeight || image.height;
@@ -704,18 +814,13 @@ function paintPhoto(
   ctx.restore();
 }
 
-function paintStamp(ctx, state, image, { selectedId = null, align = false } = {}) {
-  if (state.layout === "framed") {
-    paintFramedStamp(ctx, state, image, { selectedId });
-    return;
-  }
-
+function paintCutStamp(ctx, state, image, { align = false } = {}) {
   const g = geometry(state);
   const { W, H, sw, sh, r } = g;
   const angleRad = (state.rotation * Math.PI) / 180;
 
   if (state.bg === "paper") {
-    paintPaper(ctx, state.paper, 0, 0, W, H);
+    drawPaper(ctx, state.paper, 0, 0, W, H);
   } else {
     ctx.clearRect(0, 0, W, H);
   }
@@ -750,14 +855,18 @@ function paintStamp(ctx, state, image, { selectedId = null, align = false } = {}
   drawPhoto(ctx, image, tx - hx0, ty - hy0, state);
   ctx.restore();
 
-  for (const pm of state.postmarks || []) {
-    drawPostmark(ctx, pm, W, H, { selected: selectedId === pm.id });
-  }
-
   ctx.restore();
+
+  /* the postmark overlay follows this rotation, so marks turn with the piece */
+  return { x: px, y: py, rotation: angleRad };
 }
 
-function framedNotches(state, W, H) {
+/*
+ * The semicircular bites along all four edges, counted from the tooth density.
+ * One path carries the card and the notches so a single evenodd clip leaves the
+ * bites transparent.
+ */
+export function cutNotches(state, W, H) {
   const radius = Math.max(2, ((state.perf ?? DEFAULT_STATE.perf) * W) / 680);
   const positions = (length) => {
     const pitch = radius * 3;
@@ -776,10 +885,6 @@ function framedNotches(state, W, H) {
     notches.push({ x: 0, y, side: "left" }, { x: W, y, side: "right" });
   }
 
-  return { radius, notches };
-}
-
-function framedOutlinePath(W, H, radius, notches) {
   const path = new Path2D();
   path.rect(0, 0, W, H);
   for (const notch of notches) {
@@ -787,28 +892,40 @@ function framedOutlinePath(W, H, radius, notches) {
     path.arc(notch.x, notch.y, radius, 0, Math.PI * 2);
     path.closePath();
   }
-  return path;
+  return { radius, notches, path };
 }
 
-function paintFramedStamp(ctx, state, image, { selectedId = null } = {}) {
-  const { W, H, innerX, innerY, innerW, innerH } = framedStampSize(state, image);
-  const { radius, notches } = framedNotches(state, W, H);
-  const outline = framedOutlinePath(W, H, radius, notches);
+/*
+ * A perforated card at any size: the framed layout is this at full size, the
+ * postcard's corner stamp is this shrunk into the card, so both share one draw.
+ */
+function drawFramedCard(ctx, state, image, { x = 0, y = 0, W, H }) {
+  const { innerX, innerY, innerW, innerH } = framedInsets(state, W, H);
+  const { radius, notches, path: outline } = cutNotches(state, W, H);
 
-  ctx.clearRect(0, 0, W, H);
   ctx.save();
-  ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
-  ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
-  ctx.shadowBlur = Math.max(4, W * 0.018);
-  ctx.shadowOffsetY = Math.max(2, W * 0.008);
-  ctx.fill(outline, "evenodd");
-  ctx.restore();
+  ctx.translate(x, y);
+
+  /* the soft drop shadow the card throws */
+  drawShadow(
+    ctx,
+    {
+      color: "rgba(0, 0, 0, 0.28)",
+      blur: Math.max(4, W * 0.018),
+      offsetY: Math.max(2, W * 0.008),
+    },
+    () => {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+      ctx.fill(outline, "evenodd");
+    },
+  );
 
   ctx.save();
   ctx.clip(outline, "evenodd");
-  paintPaper(ctx, state.paper, 0, 0, W, H);
+  drawPaper(ctx, state.paper, 0, 0, W, H);
   ctx.restore();
 
+  /* the bites are real holes, so a clear background shows through them */
   ctx.save();
   ctx.globalCompositeOperation = "destination-out";
   for (const notch of notches) {
@@ -818,6 +935,7 @@ function paintFramedStamp(ctx, state, image, { selectedId = null } = {}) {
   }
   ctx.restore();
 
+  /* a faint inner shadow seats each notch and the card edge into the paper */
   ctx.save();
   ctx.clip(outline, "evenodd");
   ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
@@ -847,17 +965,192 @@ function paintFramedStamp(ctx, state, image, { selectedId = null } = {}) {
   ctx.beginPath();
   ctx.rect(innerX, innerY, innerW, innerH);
   ctx.clip();
-  drawContainedPhoto(ctx, image, innerX, innerY, innerW, innerH, state);
+  drawPhotoContained(ctx, image, innerX, innerY, innerW, innerH, state);
   ctx.restore();
 
   ctx.save();
   ctx.clip(outline, "evenodd");
   drawStampLabel(ctx, state.label, state.paper, W, H, innerX, innerY, innerW, radius);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function paintFramedStamp(ctx, state, image) {
+  const { W, H } = framedStampSize(state, image);
+  ctx.clearRect(0, 0, W, H);
+  drawFramedCard(ctx, state, image, { W, H });
+}
+
+/* the handwritten line in a polaroid's deep bottom band */
+function drawCaption(ctx, caption, paper, x, y, w, size) {
+  const value = String(caption || "").trim();
+  if (!value) return;
+  ctx.save();
+  ctx.fillStyle = contrastingInk(paper);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `500 ${Math.max(10, Math.round(size))}px "Segoe Script", "Bradley Hand", "Brush Script MT", Georgia, serif`;
+  ctx.fillText(value, x + w / 2, y, w * 0.92);
+  ctx.restore();
+}
+
+function paintPolaroidStamp(ctx, state, image) {
+  const { W, H, cardX, cardY, cardW, cardH, innerX, innerY, innerW, innerH, band, bandY } =
+    polaroidStampSize(state, image);
+
+  ctx.clearRect(0, 0, W, H);
+  drawShadow(
+    ctx,
+    {
+      color: "rgba(0, 0, 0, 0.30)",
+      blur: Math.max(6, cardW * 0.025),
+      offsetY: Math.max(3, cardW * 0.01),
+    },
+    () => drawPaper(ctx, state.paper, cardX, cardY, cardW, cardH),
+  );
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(innerX, innerY, innerW, innerH);
+  ctx.clip();
+  drawPhotoContained(ctx, image, innerX, innerY, innerW, innerH, state);
+  ctx.restore();
+
+  drawCaption(
+    ctx,
+    state.caption,
+    state.paper,
+    innerX,
+    bandY + band / 2,
+    innerW,
+    Math.min(band * 0.42, W * 0.09),
+  );
+}
+
+/* a small card photo on the left, messages and a corner stamp on the right */
+function paintPostcardStamp(ctx, state, image) {
+  const { W, H } = postcardStampSize();
+  ctx.clearRect(0, 0, W, H);
+  drawPaper(ctx, state.paper, 0, 0, W, H);
+
+  const pad = Math.round(H * 0.055);
+  const photoX = pad;
+  const photoY = pad;
+  const photoW = Math.round(W * 0.54);
+  const band = state.caption ? Math.round(H * 0.075) : 0;
+  const photoH = H - pad * 2 - band;
+
+  drawPhotoContained(ctx, image, photoX, photoY, photoW, photoH, state);
+
+  if (band) {
+    drawCaption(
+      ctx,
+      state.caption,
+      state.paper,
+      photoX,
+      photoY + photoH + band / 2,
+      photoW,
+      Math.min(band * 0.5, W * 0.04),
+    );
+  }
+
+  /* divider between the photo panel and the writing side */
+  const divX = photoX + photoW + Math.round(pad * 0.8);
+  ctx.save();
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+  ctx.lineWidth = Math.max(1, W * 0.0016);
+  ctx.beginPath();
+  ctx.moveTo(divX, pad);
+  ctx.lineTo(divX, H - pad);
+  ctx.stroke();
+  ctx.restore();
+
+  /* the same photo as a mini framed stamp, tucked into the top-right corner */
+  const { width: imageW, height: imageH } = imageSize(image);
+  const aspect = Math.max(0.5, Math.min(2, imageW / imageH));
+  let miniW = Math.round(W * 0.155);
+  let miniH = Math.round(miniW / aspect);
+  const maxMiniH = Math.round(H * 0.33);
+  if (miniH > maxMiniH) {
+    miniH = maxMiniH;
+    miniW = Math.round(miniH * aspect);
+  }
+  const miniX = W - pad - miniW;
+  const miniY = pad;
+  drawFramedCard(ctx, state, image, { x: miniX, y: miniY, W: miniW, H: miniH });
+
+  /* address rules under the stamp, where an address would be written */
+  const lineStartX = divX + Math.round(pad * 0.9);
+  const lineEndX = W - pad;
+  const top = miniY + miniH + Math.round(pad * 0.6);
+  const lines = 4;
+  const gap = (H - pad - top) / lines;
+  ctx.save();
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.22)";
+  ctx.lineWidth = Math.max(1, W * 0.0012);
+  for (let i = 0; i < lines; i++) {
+    const y = top + gap * (i + 0.5);
+    ctx.beginPath();
+    ctx.moveTo(lineStartX, y);
+    ctx.lineTo(lineEndX, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  /* the cancellation mark straddles the corner stamp and the card beneath it */
+  const ink = POSTMARK_DEFAULTS.color;
+  drawPostmark(
+    ctx,
+    {
+      ...POSTMARK_DEFAULTS,
+      top: "AEROGRAMME",
+      bottom: "AIR MAIL",
+      line1: "POST CARD",
+      line2: "",
+      color: ink,
+      opacity: 0.5,
+      scale: 0.78,
+      rotation: -14,
+      x: (miniX + miniW * 0.12) / W,
+      y: (miniY + miniH * 0.94) / H,
+      bars: false,
+    },
+    W,
+    H,
+  );
+}
+
+/* state.postmarks always land above the photo and the paper, in every layout */
+function drawPostmarkOverlay(ctx, state, W, H, selectedId) {
   for (const pm of state.postmarks || []) {
     drawPostmark(ctx, pm, W, H, { selected: selectedId === pm.id });
   }
+}
+
+function paintStamp(ctx, state, image, { selectedId = null, align = false } = {}) {
+  const entry = LAYOUTS[state.layout] || LAYOUTS.cut;
+  const { W, H } = entry.size(state, image);
+
+  const transform = entry.draw(ctx, state, image, { align }) || null;
+
+  ctx.save();
+  if (transform) {
+    ctx.translate(transform.x, transform.y);
+    ctx.rotate(transform.rotation);
+    ctx.translate(-transform.x, -transform.y);
+  }
+  drawPostmarkOverlay(ctx, state, W, H, selectedId);
   ctx.restore();
 }
+
+/* the four layouts: each sizes and paints its own card, and nothing else does */
+export const LAYOUTS = {
+  cut: { size: (state) => frameSize(state), draw: paintCutStamp },
+  framed: { size: framedStampSize, draw: paintFramedStamp },
+  polaroid: { size: polaroidStampSize, draw: paintPolaroidStamp },
+  postcard: { size: postcardStampSize, draw: paintPostcardStamp },
+};
 
 export function renderStamp({
   photoCtx,
@@ -871,6 +1164,35 @@ export function renderStamp({
   /* the live preview blits the cached frame; an export always redraws */
   if (photoCtx) paintPhoto(photoCtx, state, image, { showHandles, pierce, cacheBase: true });
   if (stampCtx) paintStamp(stampCtx, state, image, { selectedId });
+}
+
+/*
+ * A picker miniature painted by the layout it advertises, so the thumbnails
+ * cannot drift from real output. It draws the built-in sample gradient into a
+ * square chip, scaled to fit; postmarks are left out because they would only
+ * read as noise at this size.
+ */
+export function paintLayoutThumbnail(canvas, { layout, state = DEFAULT_STATE, size = 56 } = {}) {
+  if (!canvas) return null;
+  const known = LAYOUTS[layout] ? layout : "cut";
+  const entry = LAYOUTS[known];
+  const photo = createThumbImage();
+  const thumbState = { ...DEFAULT_STATE, ...state, layout: known, postmarks: [] };
+
+  const { W, H } = entry.size(thumbState, photo);
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+
+  ctx.clearRect(0, 0, size, size);
+  const fit = Math.min(size / W, size / H);
+  ctx.save();
+  ctx.translate((size - W * fit) / 2, (size - H * fit) / 2);
+  ctx.scale(fit, fit);
+  paintStamp(ctx, thumbState, photo);
+  ctx.restore();
+  return canvas;
 }
 
 /* ---------------------------------------------------------------- export --- */
@@ -981,11 +1303,12 @@ export function renderExportCanvas({
   const stampSize = stampCanvasSize(state, image);
   /* "both" is the pair as one file: the stamp pane stacked over the photo pane */
   const stacked = kind === "both";
+  /* framed, polaroid and postcard are whole cards, never a window in a photo */
+  const card = state.layout !== "cut";
   const bleed = Math.max(0, Math.round(bleedPx));
 
   if (stacked) {
-    const framed = state.layout === "framed";
-    const stampH = framed ? (stampSize.H * CANVAS_W) / stampSize.W : H;
+    const stampH = card ? (stampSize.H * CANVAS_W) / stampSize.W : H;
     const plan = pairLayout({ scale, gap, bleedPx: bleed, frameH: H, stampH });
     const out = document.createElement("canvas");
     out.width = plan.width;
@@ -998,13 +1321,13 @@ export function renderExportCanvas({
      * always gets its paper. The underlay also covers sub-pixel seams between
      * the panes once the frame is scaled.
      */
-    const paperState = framed || state.bg === "paper" ? state : { ...state, bg: "paper" };
-    if (!framed || state.bg === "paper") {
-      paintPaper(ctx, paperState.paper, 0, 0, out.width, out.height);
+    const paperState = card || state.bg === "paper" ? state : { ...state, bg: "paper" };
+    if (!card || state.bg === "paper") {
+      drawPaper(ctx, paperState.paper, 0, 0, out.width, out.height);
     }
 
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    if (framed) {
+    if (card) {
       const stampScale = CANVAS_W / stampSize.W;
       ctx.save();
       ctx.scale(stampScale, stampScale);
@@ -1020,13 +1343,16 @@ export function renderExportCanvas({
   }
 
   /* a cutout is the whole photo with a window in it, so trimming would crop it
-     down to the window and drop the photo the window was cut from */
-  const bounds =
-    kind === "stamp" && state.layout === "framed"
-      ? { x: 0, y: 0, w: stampSize.W, h: stampSize.H }
-      : trim && kind === "stamp"
-        ? pieceBounds(state, { includePostmarks })
-        : { x: 0, y: 0, w: W, h: H };
+     down to the window and drop the photo the window was cut from. A card
+     layout is already the object, so it always exports whole. */
+  let bounds;
+  if (kind === "photo") {
+    bounds = { x: 0, y: 0, w: W, h: H };
+  } else if (card) {
+    bounds = { x: 0, y: 0, w: stampSize.W, h: stampSize.H };
+  } else {
+    bounds = trim ? pieceBounds(state, { includePostmarks }) : { x: 0, y: 0, w: W, h: H };
+  }
 
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(bounds.w * scale) + bleed * 2);
@@ -1177,7 +1503,7 @@ export function renderSheet({
   const cells = printSheetCells(rows, cols, { width: pageW, height: pageH }, gap, margin);
   const stampSize = stampCanvasSize(state, image);
   const bounds =
-    state.layout === "framed"
+    state.layout !== "cut"
       ? { x: 0, y: 0, w: stampSize.W, h: stampSize.H }
       : pieceBounds(state, { includePostmarks: true });
 

@@ -17,8 +17,9 @@ test("describeChange names the fields that moved", () => {
   assert.equal(describeChange({ label: {} }, { label: { show: true } }), "Stamp label");
   assert.equal(
     describeChange({ layout: "cut", margin: 0.1 }, { layout: "framed", margin: 0.15 }),
-    "Layout + Stamp margin",
+    "Layout + Frame margin",
   );
+  assert.equal(describeChange({ caption: "" }, { caption: "Hello" }), "Caption");
   assert.equal(describeChange(state(0.2), state(0.6)), "Position");
   assert.equal(describeChange({ cx: 0.2, cy: 0.2 }, { cx: 0.6, cy: 0.6 }), "Position");
   assert.equal(

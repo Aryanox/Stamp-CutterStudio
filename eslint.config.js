@@ -4,7 +4,17 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/**", "node_modules/**", "public/fonts/**", "screenshots/**", ".agents/**"] },
+  {
+    ignores: [
+      "dist/**",
+      "node_modules/**",
+      "public/fonts/**",
+      "screenshots/**",
+      ".agents/**",
+      "agent/**",
+      ".github/modernize/**",
+    ],
+  },
   js.configs.recommended,
   {
     files: ["**/*.{js,jsx,mjs}"],

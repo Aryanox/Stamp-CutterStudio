@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "skills": {
+    "agent-cost-report": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/agent-cost-report/SKILL.md",
+      "computedHash": "e5df35de43997bd6f95e5953367dc220aaf00b3325e6f957cb3ab908d80de362"
+    },
+    "babysit": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/babysit/SKILL.md",
+      "computedHash": "1e0610afc6110fad8c012f44dd5aa09cdd25530198f515f49e5d94eda08a4465"
+    },
+    "backup-setup": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/backup-setup/SKILL.md",
+      "computedHash": "f72c28bc7c45b52e21e35e353e34d24eadd40848d48a0164644f9503d0a950a4"
+    },
+    "build": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/build/SKILL.md",
+      "computedHash": "a0608ffe9dfaf2ff32c04b2c2cd65ebf95f4bdc37a76798e996ba15c43d0c364"
+    },
+    "build-and-release": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/build-and-release/SKILL.md",
+      "computedHash": "3100825260c9a4a04d8373a2f78cfb6b71fb16a5e80d65a5e755e8e97a86fb43"
+    },
+    "ccs-align": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/ccs-align/SKILL.md",
+      "computedHash": "ef69233bb4b7ae7915e84faea347bb4d1137fa9de16ec8bf5fe76f580e61ecab"
+    },
+    "childhood": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/childhood/SKILL.md",
+      "computedHash": "fbc3adbae0c7971e5ccde89181e593398d77a24c2407a9755791e8b8643c7eac"
+    },
+    "cloud-sync": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/cloud-sync/SKILL.md",
+      "computedHash": "92d54f598caff55d7cbe24ddc04ca6ca5066947481a4d7cba6c671390045ca75"
+    },
+    "community-sweep": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/community-sweep/SKILL.md",
+      "computedHash": "52dbcdf776eeb11de6368a6e1f8c759ef957d14a6ca0e303b682f115e9350d23"
+    },
+    "design-is": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/design-is/SKILL.md",
+      "computedHash": "ff06318a22cc76d1f79dce84b57aba1b9d34a0948c930b0a9838b9ee7f04e1d0"
+    },
+    "do": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/do/SKILL.md",
+      "computedHash": "ac80a2338872768e8d9e24bcad9d7a379019afa062167a20b525c4562405a2a3"
+    },
+    "founder-board": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-board/SKILL.md",
+      "computedHash": "eb306cef7dbe6d1db1cfdcadf9319fcca9a8202306e910e6ba0f32edf5666d67"
+    },
+    "founder-brand": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-brand/SKILL.md",
+      "computedHash": "08a371696a3194e7f5604453eb4e86215a694e0a5900c207ddf9eb8c3854cbe0"
+    },
+    "founder-cfo": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-cfo/SKILL.md",
+      "computedHash": "307cb18219a0b82f9e9a6a40f31160276d0638e1ac6baceca24d5e0aec71af0b"
+    },
+    "founder-competitors": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-competitors/SKILL.md",
+      "computedHash": "a6ed9e871de603cb4619c14aab7a34efcc7e806b668a3c351912bb8f18399b55"
+    },
+    "founder-consumer": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-consumer/SKILL.md",
+      "computedHash": "463d2f5dec8bb2f4afacb0397df546b603b969ef62545d20289fc04207b70b00"
+    },
+    "founder-launch": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-launch/SKILL.md",
+      "computedHash": "aab492d11b1f4d38df372057ed6651eeecf5d5bb767829b40f5bd170925e3728"
+    },
+    "founder-marketing": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-marketing/SKILL.md",
+      "computedHash": "d9239f0097227dcbcfe04263dd3757a4d7396b917e2d8df72ac8647a6eb517a5"
+    },
+    "founder-offer": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-offer/SKILL.md",
+      "computedHash": "5cc2d3e9bcda47ff9328b02aa5a6a9c184a2d4deea3532837fe9a4bf466e8569"
+    },
+    "founder-ops": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-ops/SKILL.md",
+      "computedHash": "cfeed1b8e2472213fa48861d2815cdff330b9c45bea4774eddb6e561c8accf9a"
+    },
+    "founder-plan": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-plan/SKILL.md",
+      "computedHash": "c12af2f08304e48ec70c722af31c270bec9afb44aa51fc22f684e24dbb38b73e"
+    },
+    "founder-pricing": {
+      "source": "Jakeschincariol/founder-skill",
+      "sourceType": "github",
+      "skillPath": "skills/founder-pricing/SKILL.md",
+      "computedHash": "a07d3d9c28858ba491cb924b4e64e19cfe05dd6058e33159b502ef5a73c48451"
+    },
+    "handoff": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/handoff/SKILL.md",
+      "computedHash": "2d04378bdea2e95e7a1f8b09e265f8819c6f041f03d814603ada0b8fd444126e"
+    },
+    "how-it-works": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/how-it-works/SKILL.md",
+      "computedHash": "c36a8af5a9f435c0c9ad26ce6bcee67feb70d6af7f6d498f784dfac709e25dbc"
+    },
+    "knowledge-agent": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/knowledge-agent/SKILL.md",
+      "computedHash": "52a8f2c5351a0b73b3c55296c3dcd46ade6070f66f0d59ccd01832a9f77123f6"
+    },
+    "learn-codebase": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/learn-codebase/SKILL.md",
+      "computedHash": "9142aab8302123f63d8db49430d1f59e2ff2bdcb885d6b3f054f22f7d92f5791"
+    },
+    "make-plan": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/make-plan/SKILL.md",
+      "computedHash": "05a10a38728d19d0f89c2d1eae66e562e3ee9d2c31381ad9c4252eaeb243c6e8"
+    },
+    "mem-search": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/mem-search/SKILL.md",
+      "computedHash": "24f9a7a66bfe67bedd6cc5890cef3d26c9bf366865adb3d032c8e5099fbd2272"
+    },
+    "mem-setup": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "cowork/skills/mem-setup/SKILL.md",
+      "computedHash": "6f7daab521ce3d368239aa51e2e26e7cbbad865f50baab79ae33d8e4fd7772f3"
+    },
+    "mode-creator": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/mode-creator/SKILL.md",
+      "computedHash": "68635d4544a94774a5a2ada01340849efc0de3456333b4a98d7cadbf09db8b78"
+    },
+    "napkin": {
+      "source": "blader/napkin",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "dc3f359b8cf543384cae3cdc3c1f6a62752d8e3194ce75962825fec5146c873d"
+    },
+    "oh-my-issues": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/oh-my-issues/SKILL.md",
+      "computedHash": "a428cf79d806a305ee90b7c10edf3d96eab0c5ef7fc3042243858294a82a5d70"
+    },
+    "owner-goals": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/owner-goals/SKILL.md",
+      "computedHash": "5ce3e5614f5b5128e766af5aed06ef06d1b2eb698a021aabd44d67a7ca3a5ef3"
+    },
+    "pathfinder": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/pathfinder/SKILL.md",
+      "computedHash": "96bf2edcbffd36a3119d4dea942561b02ecf355cc872d73cf21cc346092e3db2"
+    },
+    "ponytail": {
+      "source": "dietrichgebert/ponytail",
+      "sourceType": "github",
+      "skillPath": "skills/ponytail/SKILL.md",
+      "computedHash": "9feedbe220d039ba30720217b3fce16214817063fb54a48843d89368c86554e9"
+    },
+    "ponytail-audit": {
+      "source": "dietrichgebert/ponytail",
+      "sourceType": "github",
+      "skillPath": "skills/ponytail-audit/SKILL.md",
+      "computedHash": "9375d07b902acf9072a6716d81ab129d274f3a3eab1c47b8a42c38a7a9bb84e7"
+    },
+    "ponytail-debt": {
+      "source": "dietrichgebert/ponytail",
+      "sourceType": "github",
+      "skillPath": "skills/ponytail-debt/SKILL.md",
+      "computedHash": "049731dcd887d8784c829b75fed0a0a5d10ac8974ceb6e51ab2578473d57524a"
+    },
+    "ponytail-gain": {
+      "source": "dietrichgebert/ponytail",
+      "sourceType": "github",
+      "skillPath": "skills/ponytail-gain/SKILL.md",
+      "computedHash": "e551bd30f9b52b155d726f98e57c68fa4aad1ce93003e57a88ba85c5e84dcb7b"
+    },
+    "ponytail-help": {
+      "source": "dietrichgebert/ponytail",
+      "sourceType": "github",
+      "skillPath": "skills/ponytail-help/SKILL.md",
+      "computedHash": "6aa9cc8011b88aa011ba3dc306b249d776c8e920c7c388ac64c4c7dd9a9bdf76"
+    },
+    "ponytail-review": {
+      "source": "dietrichgebert/ponytail",
+      "sourceType": "github",
+      "skillPath": "skills/ponytail-review/SKILL.md",
+      "computedHash": "e090103216f0452e05672991a81078e27316a6b8d468b19e7107934606cfc122"
+    },
+    "release": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/release/SKILL.md",
+      "computedHash": "76a7fad088ae6723a629c3094d28d20e28568b4ef311b39b4331dbe596695912"
+    },
+    "request-progress": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/request-progress/SKILL.md",
+      "computedHash": "2622c2b0d5e03d2925252127ebc38d1d75a9d162975bd5043287f3fee0ff2ea8"
+    },
+    "screenpipe": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/screenpipe/SKILL.md",
+      "computedHash": "efa684725b2eddb53c92428d1505c33c1b2e42f378078e0f85ef4505ca1d2401"
+    },
+    "smart-explore": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/smart-explore/SKILL.md",
+      "computedHash": "97d0089da463f2d07f1c44df866e72a3fcd621fece84668fdc1367ce4513d95d"
+    },
+    "standup": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/standup/SKILL.md",
+      "computedHash": "d297e73c460cc806b578f7c4a97ada138035320d7d53cff4357e5d9ce9664631"
+    },
+    "timeline-report": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/timeline-report/SKILL.md",
+      "computedHash": "8d63d81cd8a39325433fc66d1703f8d22e7daf230798555d9280ce44873d48c7"
+    },
+    "version-bump": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/version-bump/SKILL.md",
+      "computedHash": "08de82e8dc576be770e087b553999a9000ad90e7fe432391d7eaeabb069f9149"
+    },
+    "weekly-digests": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/weekly-digests/SKILL.md",
+      "computedHash": "52e7689ff533a3e0b91a5357b918e8ad615c275ff99c05ede48ac93031e486af"
+    },
+    "what-the": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/what-the/SKILL.md",
+      "computedHash": "89d95f90e4299972cec11765a2db44dd4cb60c8c9f10b58eebfbcb1eec7aaf41"
+    },
+    "wowerpoint": {
+      "source": "thedotmack/claude-mem",
+      "sourceType": "github",
+      "skillPath": "plugin/skills/wowerpoint/SKILL.md",
+      "computedHash": "4c95ca5aa23e2029b6bb9bbdeb845b7ae9400171b24aef01499657e2ea58d58d"
+    }
+  }
+}

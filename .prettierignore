@@ -4,3 +4,7 @@ screenshots/
 public/fonts/
 package-lock.json
 .freebuff/
+agent/
+.github/modernize/
+# pasted third-party shader component; kept byte-for-byte as shipped
+src/components/Galaxy.jsx

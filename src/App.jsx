@@ -26,6 +26,7 @@ import {
   frameSize,
   geometry,
   hitsPiece,
+  paintLayoutThumbnail,
   pairLayout,
   pieceBounds,
   postmarkLayout,
@@ -60,6 +61,27 @@ const BACKGROUNDS = [
 ];
 
 const POSTMARK_INKS = ["#1f2933", "#111111", "#8c2f2f", "#31543f"];
+
+/*
+ * The four layouts, in the order the picker shows them. `short` is the chip
+ * caption; `label` becomes the accessible name, e.g. "Layout: Framed stamp".
+ */
+const LAYOUT_OPTIONS = [
+  { id: "cut", label: "Cut from photo", short: "Cut" },
+  { id: "framed", label: "Framed stamp", short: "Framed" },
+  { id: "polaroid", label: "Polaroid", short: "Polaroid" },
+  { id: "postcard", label: "Postcard", short: "Postcard" },
+];
+
+/* the classic white stock a card layout starts on */
+const CARD_PAPER = "#f8f6f1";
+
+const PREVIEW_LABELS = {
+  cut: "Isolated stamp",
+  framed: "Framed stamp",
+  polaroid: "Polaroid print",
+  postcard: "Postcard",
+};
 
 const SCALES = [1, 2, 3];
 const DPIS = [150, 300, 600];
@@ -247,6 +269,23 @@ function Group({ id, title, meta, open, onToggle, children }) {
       </div>
     </section>
   );
+}
+
+/*
+ * A layout chip miniature, painted by the layout itself so it cannot drift from
+ * the canvas. `version` carries only the look fields that change the drawing:
+ * repainting four small canvases on every drag frame would be wasted work.
+ */
+function LayoutThumb({ layout, state, version }) {
+  const ref = useRef(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  useEffect(() => {
+    paintLayoutThumbnail(ref.current, { layout, state: stateRef.current });
+  }, [layout, version]);
+
+  return <canvas ref={ref} width={56} height={56} aria-hidden="true" />;
 }
 
 /* --------------------------------------------------------------- looks ----- */
@@ -483,6 +522,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
       state.label?.country,
       state.label?.value,
       state.label?.fontSize,
+      state.caption,
       selectedPostmark,
     ].join("|");
 
@@ -793,6 +833,20 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
       }),
       { coalesce: true },
     );
+
+  /*
+   * Switching to a card layout lands on white stock, the way a real stamp
+   * reads — but only while the look still carries the cut layout's default
+   * paper, so a tint the user picked is never overridden.
+   */
+  const chooseLayout = (layout) => {
+    commit((prev) => {
+      if (prev.layout === layout) return prev;
+      const next = { ...prev, layout };
+      if (layout !== "cut" && prev.paper === DEFAULT_PAPER_COLOR) next.paper = CARD_PAPER;
+      return next;
+    });
+  };
 
   const resetAll = () => {
     commit(() => DEFAULT_STATE);
@@ -1329,7 +1383,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
     height: image.sourceHeight || image.el?.naturalHeight || image.el?.height,
   });
   const trimBounds =
-    stamp.layout === "framed"
+    stamp.layout !== "cut"
       ? { x: 0, y: 0, w: exportStampShape.W, h: exportStampShape.H }
       : pieceBounds(stamp, { includePostmarks: true });
   const sheetCount = sheetOpts.layout === "3x4" ? 12 : 6;
@@ -1359,7 +1413,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
   const pairGap = Math.max(0, exportOpts.pairGap);
   const pairWanted = exportOpts.pairSize === "share" ? Math.min(1, paneWanted) : paneWanted;
   const pairStampH =
-    stamp.layout === "framed"
+    stamp.layout !== "cut"
       ? (exportStampShape.H * frameShape.W) / exportStampShape.W
       : frameShape.H;
   const bothScale = Math.min(
@@ -1762,6 +1816,27 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
   const framingIsDefault =
     frame.rotate === DEFAULT_FRAME.rotate && frame.flipX === DEFAULT_FRAME.flipX;
   const historySteps = historyRef.current;
+  const single = stamp.layout !== "cut";
+  /*
+   * Everything that changes what a layout thumbnail looks like. Postmarks are
+   * deliberately absent: at 56 px they would read as noise.
+   */
+  const thumbVersion = [
+    stamp.paper,
+    stamp.bg,
+    stamp.perf,
+    stamp.margin,
+    stamp.caption,
+    stamp.label.show,
+    stamp.label.country,
+    stamp.label.value,
+    frame.zoom,
+    frame.rotate,
+    frame.flipX,
+    tone.brightness,
+    tone.contrast,
+    tone.saturation,
+  ].join("|");
 
   /*
    * The panel is rebuilt with the rest of the app. A hand-maintained version
@@ -1780,21 +1855,20 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
 
       <div className="grp layout-control">
         <span className="lab">Layout</span>
-        <div className="seg" role="group" aria-label="Stamp layout">
-          <button
-            type="button"
-            aria-pressed={stamp.layout === "cut"}
-            onClick={() => commit({ layout: "cut" })}
-          >
-            Cut from photo
-          </button>
-          <button
-            type="button"
-            aria-pressed={stamp.layout === "framed"}
-            onClick={() => commit({ layout: "framed", perf: 12 })}
-          >
-            Whole photo in stamp
-          </button>
+        <div className="layout-grid" role="group" aria-label="Stamp layout">
+          {LAYOUT_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className="layout-option"
+              aria-label={`Layout: ${option.label}`}
+              aria-pressed={stamp.layout === option.id}
+              onClick={() => chooseLayout(option.id)}
+            >
+              <LayoutThumb layout={option.id} state={stamp} version={thumbVersion} />
+              <span className="layout-option__name">{option.short}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -2228,7 +2302,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           />
         </div>
 
-        {stamp.layout === "framed" && (
+        {(stamp.layout === "framed" || stamp.layout === "polaroid") && (
           <div className="grp margin-control">
             <label className="lab" htmlFor="margin">
               Margin <span>{Math.round(stamp.margin * 100)}%</span>
@@ -2243,6 +2317,23 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
               onChange={(event) =>
                 commit({ margin: Number(event.target.value) / 100 }, { coalesce: true })
               }
+            />
+          </div>
+        )}
+
+        {(stamp.layout === "polaroid" || stamp.layout === "postcard") && (
+          <div className="grp">
+            <label className="lab" htmlFor="caption">
+              Caption <span>{stamp.caption.length}/40</span>
+            </label>
+            <input
+              id="caption"
+              className="text-input"
+              type="text"
+              maxLength={40}
+              value={stamp.caption}
+              placeholder="A handwritten line under the photo"
+              onChange={(event) => commit({ caption: event.target.value }, { coalesce: true })}
             />
           </div>
         )}
@@ -2391,22 +2482,24 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
         open={openGroups.export}
         onToggle={() => toggleGroup("export")}
       >
-        <div className="seg" role="group" aria-label="Crop">
-          <button
-            type="button"
-            aria-pressed={exportOpts.trim}
-            onClick={() => setExportOpts((opts) => ({ ...opts, trim: true }))}
-          >
-            Trim to stamp
-          </button>
-          <button
-            type="button"
-            aria-pressed={!exportOpts.trim}
-            onClick={() => setExportOpts((opts) => ({ ...opts, trim: false }))}
-          >
-            Full frame
-          </button>
-        </div>
+        {stamp.layout === "cut" && (
+          <div className="seg" role="group" aria-label="Crop">
+            <button
+              type="button"
+              aria-pressed={exportOpts.trim}
+              onClick={() => setExportOpts((opts) => ({ ...opts, trim: true }))}
+            >
+              Trim to stamp
+            </button>
+            <button
+              type="button"
+              aria-pressed={!exportOpts.trim}
+              onClick={() => setExportOpts((opts) => ({ ...opts, trim: false }))}
+            >
+              Full frame
+            </button>
+          </div>
+        )}
 
         <div className="seg" role="group" aria-label="Sizing">
           <button
@@ -2477,69 +2570,73 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           </div>
         )}
 
-        <span className="lab">Pair file</span>
-        <div className="seg" role="group" aria-label="Pair resolution">
-          <button
-            type="button"
-            aria-pressed={exportOpts.pairSize === "share"}
-            onClick={() => setExportOpts((opts) => ({ ...opts, pairSize: "share" }))}
-          >
-            Share
-          </button>
-          <button
-            type="button"
-            aria-pressed={exportOpts.pairSize === "full"}
-            onClick={() => setExportOpts((opts) => ({ ...opts, pairSize: "full" }))}
-          >
-            Full
-          </button>
-        </div>
+        {stamp.layout === "cut" && (
+          <>
+            <span className="lab">Pair file</span>
+            <div className="seg" role="group" aria-label="Pair resolution">
+              <button
+                type="button"
+                aria-pressed={exportOpts.pairSize === "share"}
+                onClick={() => setExportOpts((opts) => ({ ...opts, pairSize: "share" }))}
+              >
+                Share
+              </button>
+              <button
+                type="button"
+                aria-pressed={exportOpts.pairSize === "full"}
+                onClick={() => setExportOpts((opts) => ({ ...opts, pairSize: "full" }))}
+              >
+                Full
+              </button>
+            </div>
 
-        <label className="lab" htmlFor="pairGap">
-          Pair gap <span>{pairGap} px</span>
-        </label>
-        <input
-          id="pairGap"
-          type="range"
-          min="0"
-          max="80"
-          step="4"
-          value={pairGap}
-          aria-valuetext={`${pairGap} pixel gap`}
-          onChange={(event) =>
-            setExportOpts((opts) => ({ ...opts, pairGap: Number(event.target.value) }))
-          }
-        />
+            <label className="lab" htmlFor="pairGap">
+              Pair gap <span>{pairGap} px</span>
+            </label>
+            <input
+              id="pairGap"
+              type="range"
+              min="0"
+              max="80"
+              step="4"
+              value={pairGap}
+              aria-valuetext={`${pairGap} pixel gap`}
+              onChange={(event) =>
+                setExportOpts((opts) => ({ ...opts, pairGap: Number(event.target.value) }))
+              }
+            />
 
-        <span className="lab">Cut window</span>
-        <div className="seg" role="group" aria-label="Cut window fill">
-          <button
-            type="button"
-            aria-pressed={!exportOpts.pierce}
-            onClick={() => setExportOpts((opts) => ({ ...opts, pierce: false }))}
-          >
-            Paper
-          </button>
-          <button
-            type="button"
-            aria-pressed={exportOpts.pierce}
-            onClick={() => setExportOpts((opts) => ({ ...opts, pierce: true }))}
-          >
-            Transparent
-          </button>
-        </div>
+            <span className="lab">Cut window</span>
+            <div className="seg" role="group" aria-label="Cut window fill">
+              <button
+                type="button"
+                aria-pressed={!exportOpts.pierce}
+                onClick={() => setExportOpts((opts) => ({ ...opts, pierce: false }))}
+              >
+                Paper
+              </button>
+              <button
+                type="button"
+                aria-pressed={exportOpts.pierce}
+                onClick={() => setExportOpts((opts) => ({ ...opts, pierce: true }))}
+              >
+                Transparent
+              </button>
+            </div>
+          </>
+        )}
 
         {printCapped && (
           <p className="hint warn">
             Stamp capped at {MAX_EXPORT_PX} px — lower the width or DPI for the size you asked for.
           </p>
         )}
-        {cutoutCapped && (
+        {stamp.layout === "cut" && cutoutCapped && (
           <p className="hint warn">
             Cutout capped at {MAX_EXPORT_PX} px tall — it is always the whole photo frame.
           </p>
         )}
-        {bothCapped && (
+        {stamp.layout === "cut" && bothCapped && (
           <p className="hint warn">
             Pair capped at {MAX_EXPORT_PX} px tall — choose Share, a smaller gap or a lower
             resolution.
@@ -2571,23 +2668,27 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
             Copy
           </button>
         </div>
-        <button className="btn ghost" type="button" onClick={downloadPhoto}>
-          <span className="btn-text">
-            Download photo cutout
-            <span className="btn-size">{cutoutSizeLabel}</span>
-          </span>
-        </button>
-        <div className="row export-actions">
-          <button className="btn ghost" type="button" onClick={downloadPair}>
-            <span className="btn-text">
-              Download Pair
-              <span className="btn-size">{pairSizeLabel}</span>
-            </span>
-          </button>
-          <button className="btn ghost mini" type="button" onClick={copyPair}>
-            Copy
-          </button>
-        </div>
+        {stamp.layout === "cut" && (
+          <>
+            <button className="btn ghost" type="button" onClick={downloadPhoto}>
+              <span className="btn-text">
+                Download photo cutout
+                <span className="btn-size">{cutoutSizeLabel}</span>
+              </span>
+            </button>
+            <div className="row export-actions">
+              <button className="btn ghost" type="button" onClick={downloadPair}>
+                <span className="btn-text">
+                  Download Pair
+                  <span className="btn-size">{pairSizeLabel}</span>
+                </span>
+              </button>
+              <button className="btn ghost mini" type="button" onClick={copyPair}>
+                Copy
+              </button>
+            </div>
+          </>
+        )}
         <span className="lab">Print sheet · A4 portrait</span>
         <div className="seg" role="group" aria-label="Print sheet layout">
           <button
@@ -2850,8 +2951,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           </div>
         </header>
 
-        <div className={canvasClass("stage", stamp.layout === "framed" && "stage--framed")}>
-          <figure className={canvasClass(stamp.layout === "framed" && "stage-stamp--framed")}>
+        <div className={canvasClass("stage", single && "stage--single")}>
+          <figure className={canvasClass(single && "stage-stamp--single")}>
             <div className="canvas-frame">
               <canvas
                 ref={stampRef}
@@ -2859,8 +2960,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                 height={stampCanvasShape.H}
                 tabIndex={0}
                 aria-label={
-                  stamp.layout === "framed"
-                    ? "Framed stamp preview. Drag a postmark to move it or use the arrow keys."
+                  single
+                    ? `${PREVIEW_LABELS[stamp.layout]} preview. Drag a postmark to move it or use the arrow keys.`
                     : "Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
                 }
                 className={canvasClass(stamp.bg === "clear" && "chk")}
@@ -2871,9 +2972,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                 onKeyDown={nudgePostmark}
               />
             </div>
-            <figcaption>
-              {stamp.layout === "framed" ? "Whole photo in stamp" : "Isolated stamp"}
-            </figcaption>
+            <figcaption>{PREVIEW_LABELS[stamp.layout]}</figcaption>
           </figure>
 
           {stamp.layout === "cut" && (

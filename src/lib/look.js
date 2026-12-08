@@ -16,6 +16,7 @@ import {
   DEFAULT_LABEL,
   DEFAULT_STATE,
   DEFAULT_TONE,
+  LAYOUT_IDS,
   MAX_MARGIN,
   MAX_RATIO,
   MIN_MARGIN,
@@ -25,6 +26,7 @@ import {
 
 const MAX_POSTMARKS = 12;
 const MAX_TEXT = 60;
+const MAX_CAPTION = 40;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -65,7 +67,7 @@ export function sanitizeLook(saved) {
   const tone = look.tone && typeof look.tone === "object" ? look.tone : {};
   const label = look.label && typeof look.label === "object" ? look.label : {};
   return {
-    layout: look.layout === "framed" ? "framed" : "cut",
+    layout: LAYOUT_IDS.includes(look.layout) ? look.layout : DEFAULT_STATE.layout,
     margin: num(look.margin, DEFAULT_STATE.margin, MIN_MARGIN, MAX_MARGIN),
     ratio: num(look.ratio, DEFAULT_STATE.ratio, MIN_RATIO, MAX_RATIO),
     shape: num(look.shape, DEFAULT_STATE.shape, 0.4, 2.5),
@@ -92,6 +94,7 @@ export function sanitizeLook(saved) {
       show: label.show === true,
       fontSize: num(label.fontSize, DEFAULT_LABEL.fontSize, 60, 160),
     },
+    caption: text(look.caption, DEFAULT_STATE.caption).slice(0, MAX_CAPTION),
     postmarks: Array.isArray(look.postmarks)
       ? look.postmarks.slice(0, MAX_POSTMARKS).map(sanitizePostmark)
       : [],

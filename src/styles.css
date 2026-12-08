@@ -194,16 +194,16 @@ header::after {
   align-items: start;
 }
 
-.stage--framed {
+.stage--single {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.stage-stamp--framed {
+.stage-stamp--single {
   width: min(100%, 42rem);
   justify-self: center;
 }
 
-.stage-stamp--framed canvas {
+.stage-stamp--single canvas {
   width: auto !important;
   max-width: 100% !important;
   max-height: 76vh !important;
@@ -343,10 +343,62 @@ canvas.chk {
     color 140ms var(--ease);
 }
 
-.layout-control .seg button {
+/*
+ * The four layout chips: a miniature painted by the layout itself above its
+ * name. Two columns keep every target well past 44 px on a phone.
+ */
+.layout-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.layout-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   min-height: 44px;
-  padding-inline: 5px;
-  line-height: 1.25;
+  padding: 8px 6px;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink-2);
+  background: var(--bg-deep);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-control);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease),
+    border-color 140ms var(--ease),
+    color 140ms var(--ease);
+}
+
+.layout-option:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.layout-option[aria-pressed="true"] {
+  background: var(--acc-soft);
+  border-color: var(--acc);
+  color: var(--ink);
+}
+
+.layout-option canvas {
+  width: 56px !important;
+  height: 56px !important;
+  border-radius: 6px;
+  background: var(--panel-bg);
+  pointer-events: none;
+}
+
+.layout-option__name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .margin-control input[type="range"] {

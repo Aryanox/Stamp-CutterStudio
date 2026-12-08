@@ -25,6 +25,7 @@ test("sanitizeLook keeps a look the panel could have produced", () => {
     margin: 0.12,
     cx: 0.2,
     cy: 0.8,
+    caption: "",
     frame: { zoom: 2.1, rotate: 4, flipX: true },
     tone: { brightness: 120, contrast: 88, saturation: 160 },
     label: { ...DEFAULT_STATE.label },
@@ -37,7 +38,23 @@ test("sanitizeLook defaults fields missing from an older look", () => {
   const look = sanitizeLook({ size: 0.55 });
   assert.equal(look.layout, "cut");
   assert.equal(look.margin, DEFAULT_STATE.margin);
+  assert.equal(look.caption, "");
   assert.deepEqual(look.label, DEFAULT_STATE.label);
+});
+
+test("sanitizeLook accepts every known layout and rejects an unknown one", () => {
+  for (const layout of ["cut", "framed", "polaroid", "postcard"]) {
+    assert.equal(sanitizeLook({ layout }).layout, layout);
+  }
+  for (const layout of ["sticker", "framed ", 42, null]) {
+    assert.equal(sanitizeLook({ layout }).layout, "cut");
+  }
+});
+
+test("sanitizeLook caps the caption at 40 characters", () => {
+  const look = sanitizeLook({ caption: "C".repeat(80) });
+  assert.equal(look.caption.length, 40);
+  assert.equal(sanitizeLook({ caption: 42 }).caption, "");
 });
 
 test("sanitizeLook truncates denomination text and rejects non-boolean visibility", () => {
@@ -77,6 +94,8 @@ test("sanitizeLook clamps numbers a look could not have produced", () => {
   assert.equal(look.tone.brightness, 50);
   assert.equal(look.tone.contrast, 150);
   assert.equal(look.tone.saturation, 0);
+
+  assert.equal(sanitizeLook({ margin: 0.01 }).margin, 0.06);
 });
 
 test("sanitizeLook rejects values of the wrong type", () => {

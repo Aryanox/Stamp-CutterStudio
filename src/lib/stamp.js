@@ -49,18 +49,21 @@ export function framedStampSize(state, image) {
   const imageWidth = image?.naturalWidth || image?.width || frameSize(state).W;
   const imageHeight = image?.naturalHeight || image?.height || frameSize(state).H;
   const margin = Math.min(MAX_MARGIN, Math.max(MIN_MARGIN, state.margin ?? DEFAULT_MARGIN));
-  const W = Math.max(1, Math.round(imageWidth / (1 - 2 * margin)));
-  const marginPx = (W - imageWidth) / 2;
-  const H = Math.max(1, Math.round(imageHeight + marginPx * 2));
+  const scale = 1 / (1 - 2 * margin);
+  const W = Math.max(1, Math.round(imageWidth * scale));
+  const H = Math.max(1, Math.round(imageHeight * scale));
+  const marginX = (W - imageWidth) / 2;
+  const marginY = (H - imageHeight) / 2;
 
   return {
     W,
     H,
-    innerX: marginPx,
-    innerY: marginPx,
+    innerX: marginX,
+    innerY: marginY,
     innerW: imageWidth,
     innerH: imageHeight,
-    marginPx,
+    marginX,
+    marginY,
   };
 }
 

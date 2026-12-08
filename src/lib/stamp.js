@@ -1,16 +1,37 @@
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1350;
 
+/*
+ * The frame is 4:5 out of the box, but a photo is rarely that shape: a state
+ * may carry its own picture ratio (width / height), and every frame — both
+ * previews and every export — takes its height from it while staying 1080 wide.
+ */
+export const DEFAULT_RATIO = CANVAS_W / CANVAS_H;
+export const MIN_RATIO = 0.4;
+export const MAX_RATIO = 2.6;
+
+export function frameSize(state) {
+  const wanted = Number(state?.ratio);
+  const ratio =
+    Number.isFinite(wanted) && wanted > 0
+      ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, wanted))
+      : DEFAULT_RATIO;
+  return { W: CANVAS_W, H: Math.max(1, Math.round(CANVAS_W / ratio)) };
+}
+
 export const DEFAULT_FRAME = { zoom: 1, rotate: 0, flipX: false };
 
 export const DEFAULT_TONE = { brightness: 100, contrast: 100, saturation: 100 };
 
+export const DEFAULT_PAPER_COLOR = "#120f17";
+
 export const DEFAULT_STATE = {
+  ratio: DEFAULT_RATIO,
   shape: 0.75,
   size: 0.42,
   perf: 7,
   rotation: 0,
-  paper: "#efe9dd",
+  paper: DEFAULT_PAPER_COLOR,
   bg: "paper",
   cx: 0.5,
   cy: 0.5,
@@ -116,7 +137,7 @@ export function createSampleImage() {
 
 /* -------------------------------------------------------------- geometry --- */
 
-export function geometry(state, W = CANVAS_W, H = CANVAS_H) {
+export function geometry(state, W = frameSize(state).W, H = frameSize(state).H) {
   let sw = W * state.size;
   let sh = sw / state.shape;
   if (sh > H * 0.6) {
@@ -178,39 +199,85 @@ export function hitsPiece(state, x, y) {
   return Math.abs(localX) <= g.sw / 2 && Math.abs(localY) <= g.sh / 2;
 }
 
+/*
+ * One pitch around the whole piece: a hole sits on every corner and the gaps
+ * between holes are the same on the long and the short edge, the way a
+ * perforated sheet is punched. Exact equality needs the pitch to divide both
+ * edges, which a free-form cut window rarely allows, so the counts nearest the
+ * wanted pitch whose two pitches land closest together win — well under a pixel
+ * apart at any usable size.
+ */
+export function perfGrid(w, h, r) {
+  const target = Math.max(1, r * 3);
+  const a0 = Math.max(1, Math.round(w / target));
+  const b0 = Math.max(1, Math.round(h / target));
+  let best = { a: a0, b: b0, error: Infinity, drift: Infinity };
+
+  for (let a = Math.max(1, a0 - 3); a <= a0 + 3; a++) {
+    for (let b = Math.max(1, b0 - 3); b <= b0 + 3; b++) {
+      const px = w / a;
+      const py = h / b;
+      const error = Math.abs(px - py);
+      const drift = Math.abs((px + py) / 2 - target);
+      const closer = error < best.error - 1e-6;
+      if (closer || (Math.abs(error - best.error) <= 1e-6 && drift < best.drift)) {
+        best = { a, b, error, drift };
+      }
+    }
+  }
+
+  return { a: best.a, b: best.b, pitch: (w / best.a + h / best.b) / 2 };
+}
+
+/*
+ * The holes are cut out of the piece, so the outline dips into the paper at each
+ * one and the corners are scooped by a quarter circle instead of turning a
+ * square corner.
+ */
 export function stampPath(x, y, w, h, r) {
   const p = new Path2D();
   const PI = Math.PI;
+  const { a, b } = perfGrid(w, h, r);
+  const sx = w / a;
+  const sy = h / b;
 
-  const nx = Math.max(2, Math.round(w / (r * 3)));
-  const ny = Math.max(2, Math.round(h / (r * 3)));
-  const sx = w / nx;
-  const sy = h / ny;
-
-  p.moveTo(x, y);
-  for (let i = 0; i < nx; i++) {
-    const c = x + (i + 0.5) * sx;
+  /* top edge, left to right, into the top-right corner */
+  p.moveTo(x + r, y);
+  for (let i = 1; i < a; i++) {
+    const c = x + i * sx;
     p.lineTo(c - r, y);
     p.arc(c, y, r, PI, 0, true);
   }
-  p.lineTo(x + w, y);
-  for (let i = 0; i < ny; i++) {
-    const c = y + (i + 0.5) * sy;
+  p.lineTo(x + w - r, y);
+  p.arc(x + w, y, r, PI, PI / 2, true);
+
+  /* right edge, top to bottom, into the bottom-right corner */
+  for (let i = 1; i < b; i++) {
+    const c = y + i * sy;
     p.lineTo(x + w, c - r);
     p.arc(x + w, c, r, -PI / 2, PI / 2, true);
   }
-  p.lineTo(x + w, y + h);
-  for (let i = nx - 1; i >= 0; i--) {
-    const c = x + (i + 0.5) * sx;
+  p.lineTo(x + w, y + h - r);
+  p.arc(x + w, y + h, r, -PI / 2, PI, true);
+
+  /* bottom edge, right to left, into the bottom-left corner */
+  for (let i = a - 1; i >= 1; i--) {
+    const c = x + i * sx;
     p.lineTo(c + r, y + h);
     p.arc(c, y + h, r, 0, PI, true);
   }
-  p.lineTo(x, y + h);
-  for (let i = ny - 1; i >= 0; i--) {
-    const c = y + (i + 0.5) * sy;
+  p.lineTo(x + r, y + h);
+  p.arc(x, y + h, r, 0, -PI / 2, true);
+
+  /* left edge, bottom to top, back into the corner we started from */
+  for (let i = b - 1; i >= 1; i--) {
+    const c = y + i * sy;
     p.lineTo(x, c + r);
     p.arc(x, c, r, PI / 2, -PI / 2, true);
   }
+  p.lineTo(x, y + r);
+  p.arc(x, y, r, PI / 2, 0, true);
+
   p.closePath();
   return p;
 }
@@ -360,20 +427,21 @@ function drawPhoto(ctx, image, shiftX, shiftY, state) {
   if (!iw || !ih) return;
 
   const frame = state.frame || DEFAULT_FRAME;
+  const { W, H } = frameSize(state);
   const zoom = Math.max(0.2, frame.zoom ?? 1);
   const rad = ((frame.rotate ?? 0) * Math.PI) / 180;
   const cos = Math.abs(Math.cos(rad));
   const sin = Math.abs(Math.sin(rad));
 
   /* size the image so that, once rotated, it still covers the whole frame */
-  const needW = CANVAS_W * cos + CANVAS_H * sin;
-  const needH = CANVAS_W * sin + CANVAS_H * cos;
+  const needW = W * cos + H * sin;
+  const needH = W * sin + H * cos;
   const s = Math.max(needW / iw, needH / ih) * zoom;
   const filter = toneFilter(state.tone);
 
   ctx.save();
   if (filter) ctx.filter = filter;
-  ctx.translate(shiftX + CANVAS_W / 2, shiftY + CANVAS_H / 2);
+  ctx.translate(shiftX + W / 2, shiftY + H / 2);
   ctx.rotate(rad);
   ctx.scale(frame.flipX ? -1 : 1, 1);
   ctx.drawImage(image, (-iw * s) / 2, (-ih * s) / 2, iw * s, ih * s);
@@ -468,9 +536,10 @@ const photoCache = new WeakMap();
 function photoBase(state, image) {
   if (!image) return null;
   const frame = state.frame || DEFAULT_FRAME;
+  const { W, H } = frameSize(state);
   const key = [
-    CANVAS_W,
-    CANVAS_H,
+    W,
+    H,
     frame.zoom ?? 1,
     frame.rotate ?? 0,
     frame.flipX ? 1 : 0,
@@ -483,8 +552,8 @@ function photoBase(state, image) {
   if (cached && cached.key === key) return cached.canvas;
 
   const canvas = document.createElement("canvas");
-  canvas.width = CANVAS_W;
-  canvas.height = CANVAS_H;
+  canvas.width = W;
+  canvas.height = H;
   drawPhoto(canvas.getContext("2d"), image, 0, 0, state);
   photoCache.set(image, { key, canvas });
   return canvas;
@@ -667,10 +736,10 @@ export function pieceBounds(state, { includePostmarks = false } = {}) {
  * Where the two panes of a stacked export land, in output pixels. The gap is
  * given in canvas pixels so a slider reads the same at every scale.
  */
-export function pairLayout({ scale = 1, gap = 0, bleedPx = 0 } = {}) {
+export function pairLayout({ scale = 1, gap = 0, bleedPx = 0, frameH = CANVAS_H } = {}) {
   const bleed = Math.max(0, Math.round(bleedPx));
   const paneW = Math.max(1, Math.round(CANVAS_W * scale));
-  const paneH = Math.max(1, Math.round(CANVAS_H * scale));
+  const paneH = Math.max(1, Math.round(frameH * scale));
   const gapPx = Math.max(0, Math.round(Math.max(0, gap) * scale));
   return {
     width: paneW + bleed * 2,
@@ -693,12 +762,13 @@ export function renderExportCanvas({
   pierce = false,
 }) {
   const includePostmarks = kind === "stamp";
+  const { W, H } = frameSize(state);
   /* "both" is the pair as one file: the stamp pane stacked over the photo pane */
   const stacked = kind === "both";
   const bleed = Math.max(0, Math.round(bleedPx));
 
   if (stacked) {
-    const plan = pairLayout({ scale, gap, bleedPx: bleed });
+    const plan = pairLayout({ scale, gap, bleedPx: bleed, frameH: H });
     const out = document.createElement("canvas");
     out.width = plan.width;
     out.height = plan.height;
@@ -715,7 +785,7 @@ export function renderExportCanvas({
 
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     paintStamp(ctx, paperState, image, { align: true });
-    ctx.translate(0, CANVAS_H + Math.max(0, gap));
+    ctx.translate(0, H + Math.max(0, gap));
     paintPhoto(ctx, state, image, { pierce });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     return out;
@@ -726,7 +796,7 @@ export function renderExportCanvas({
   const bounds =
     trim && kind === "stamp"
       ? pieceBounds(state, { includePostmarks })
-      : { x: 0, y: 0, w: CANVAS_W, h: CANVAS_H };
+      : { x: 0, y: 0, w: W, h: H };
 
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(bounds.w * scale) + bleed * 2);
@@ -884,141 +954,4 @@ export function renderSheet({ state, image, page = "a4", mm = 40, bleedMm = 0 })
   }
 
   return { canvas: out, plan: { ...plan, bleedMm: +bleed.toFixed(1) } };
-}
-
-/* ---------------------------------------------------------- calibration --- */
-
-/*
- * A printer left on "fit to page" prints a 40 mm stamp at 38 mm, so it no
- * longer fills its window. This card proves the scale: a 100 mm ruler, a 50 mm
- * square, and the stamp beside its cut window at the chosen print size.
- */
-const CAL_W_MM = 120;
-const CAL_MARGIN_MM = 10;
-const CAL_RULER_MM = 100;
-const CAL_SQUARE_MM = 50;
-/* the stamp block starts below the title, the ruler and the square */
-const CAL_TILE_TOP_MM = 131;
-
-export function calibrationPlan({ state, mm = 40 } = {}) {
-  const bounds = pieceBounds(state, { includePostmarks: true });
-  const g = geometry(state);
-  /* never wider than the card's column, never a stamp too small to measure */
-  const tileMm = Math.min(Math.max(10, mm), CAL_W_MM - CAL_MARGIN_MM * 2);
-  const mmPerPx = tileMm / Math.max(1, bounds.w);
-  const tileHmm = bounds.h * mmPerPx;
-
-  return {
-    cardWmm: CAL_W_MM,
-    cardHmm: CAL_TILE_TOP_MM + tileHmm + 16,
-    tileMm,
-    tileHmm,
-    /* measured unrotated: a rotated box has no single width */
-    winMm: g.sw * mmPerPx,
-    winHmm: g.sh * mmPerPx,
-    tileTop: CAL_TILE_TOP_MM,
-    dpi: PRINT_DPI,
-  };
-}
-
-export function renderCalibration({ state, mm = 40 }) {
-  const plan = calibrationPlan({ state, mm });
-  const px = mmToPx;
-  const sans = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-  const ink = "#141817";
-  const mute = "#57625f";
-
-  const out = document.createElement("canvas");
-  out.width = Math.round(px(plan.cardWmm));
-  out.height = Math.round(px(plan.cardHmm));
-  const ctx = out.getContext("2d");
-
-  /* one line of the card, in millimetres from its top left */
-  const write = (xMm, yMm, body, size = 3, color = mute) => {
-    ctx.fillStyle = color;
-    ctx.font = `${px(size)}px ${sans}`;
-    ctx.fillText(body, px(xMm), px(yMm));
-  };
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, out.width, out.height);
-  ctx.strokeStyle = "rgba(20,24,23,.28)";
-  ctx.lineWidth = px(0.25);
-  ctx.strokeRect(px(0.5), px(0.5), out.width - px(1), out.height - px(1));
-
-  ctx.fillStyle = ink;
-  ctx.font = `600 ${px(6.4)}px Georgia, "Times New Roman", serif`;
-  ctx.fillText("Print Scale Check", px(CAL_MARGIN_MM), px(17));
-
-  write(CAL_MARGIN_MM, 24, "Print at 100% — “Actual size”, not “Fit to page”.", 3.1);
-  write(CAL_MARGIN_MM, 29.5, "Then measure the line and the square with a ruler.", 3.1);
-
-  /* the ruler: the measurement everything else follows from */
-  const rulerY = px(42);
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = px(0.25);
-  ctx.beginPath();
-  ctx.moveTo(px(CAL_MARGIN_MM), rulerY);
-  ctx.lineTo(px(CAL_MARGIN_MM + CAL_RULER_MM), rulerY);
-  for (let mark = 0; mark <= CAL_RULER_MM; mark += 5) {
-    const x = px(CAL_MARGIN_MM + mark);
-    ctx.moveTo(x, rulerY);
-    ctx.lineTo(x, rulerY - px(mark % 10 === 0 ? 4 : 2.4));
-  }
-  ctx.stroke();
-
-  ctx.textAlign = "center";
-  for (let mark = 0; mark <= CAL_RULER_MM; mark += 10) {
-    write(CAL_MARGIN_MM + mark, 47.2, String(mark), 2.9, ink);
-  }
-  ctx.textAlign = "left";
-  write(CAL_MARGIN_MM, 54, `This line measures ${CAL_RULER_MM} mm end to end.`);
-
-  /* a square catches a printer that stretches one axis only */
-  const square = px(CAL_SQUARE_MM);
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = px(0.35);
-  ctx.strokeRect(px(CAL_MARGIN_MM), px(62), square, square);
-  write(CAL_MARGIN_MM + 2.5, 68, `${CAL_SQUARE_MM} mm square`);
-
-  write(CAL_MARGIN_MM, 121, `Stamp at ${plan.tileMm.toFixed(1)} × ${plan.tileHmm.toFixed(1)} mm`);
-  ctx.fillStyle = ink;
-  ctx.font = `600 ${px(3.3)}px ${sans}`;
-  ctx.fillText(
-    `Cut window: ${plan.winMm.toFixed(1)} × ${plan.winHmm.toFixed(1)} mm`,
-    px(CAL_MARGIN_MM),
-    px(126.5),
-  );
-
-  /* the stamp and its window at true print size */
-  const tileX = px(CAL_MARGIN_MM);
-  const tileY = px(plan.tileTop);
-  const tileW = px(plan.tileMm);
-  const tileH = px(plan.tileHmm);
-
-  ctx.save();
-  ctx.setLineDash([px(2), px(1.4)]);
-  ctx.strokeStyle = "rgba(20,24,23,.45)";
-  ctx.lineWidth = px(0.3);
-  ctx.strokeRect(tileX, tileY, tileW, tileH);
-  ctx.restore();
-
-  const winW = px(plan.winMm);
-  const winH = px(plan.winHmm);
-  const winX = tileX + (tileW - winW) / 2;
-  const winY = tileY + (tileH - winH) / 2;
-  ctx.fillStyle = "rgba(104,195,165,.14)";
-  ctx.fillRect(winX, winY, winW, winH);
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = px(0.45);
-  ctx.strokeRect(winX, winY, winW, winH);
-
-  write(
-    CAL_MARGIN_MM,
-    plan.cardHmm - 6,
-    `Solid: the cut window at real size · dashed: the stamp · ${plan.dpi} dpi.`,
-    2.8,
-  );
-
-  return { canvas: out, plan };
 }

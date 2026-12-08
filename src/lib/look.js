@@ -11,7 +11,14 @@
  * it is read, so the link cannot be re-fetched.
  */
 
-import { DEFAULT_FRAME, DEFAULT_STATE, DEFAULT_TONE, POSTMARK_DEFAULTS } from "./stamp.js";
+import {
+  DEFAULT_FRAME,
+  DEFAULT_STATE,
+  DEFAULT_TONE,
+  MAX_RATIO,
+  MIN_RATIO,
+  POSTMARK_DEFAULTS,
+} from "./stamp.js";
 
 const MAX_POSTMARKS = 12;
 const MAX_TEXT = 60;
@@ -54,6 +61,7 @@ export function sanitizeLook(saved) {
   const frame = look.frame && typeof look.frame === "object" ? look.frame : {};
   const tone = look.tone && typeof look.tone === "object" ? look.tone : {};
   return {
+    ratio: num(look.ratio, DEFAULT_STATE.ratio, MIN_RATIO, MAX_RATIO),
     shape: num(look.shape, DEFAULT_STATE.shape, 0.4, 2.5),
     size: num(look.size, DEFAULT_STATE.size, 0.2, 0.7),
     perf: num(look.perf, DEFAULT_STATE.perf, 3, 14),

@@ -1,20 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import SpaceBackground from "./components/SpaceBackground.jsx";
 import {
-  CANVAS_H,
-  CANVAS_W,
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "./components/Sheet.jsx";
+import {
   DEFAULT_FRAME,
+  DEFAULT_PAPER_COLOR,
+  DEFAULT_RATIO,
   DEFAULT_STATE,
   DEFAULT_TONE,
+  MAX_RATIO,
+  MIN_RATIO,
   POSTMARK_DEFAULTS,
   clampUnit,
   createSampleImage,
   cutHandles,
+  frameSize,
   geometry,
   hitsPiece,
   pairLayout,
   pieceBounds,
   postmarkLayout,
-  renderCalibration,
   renderExportCanvas,
   renderSheet,
   renderStamp,
@@ -32,13 +44,8 @@ import {
 } from "./lib/storage.js";
 import { describeChange, jumpStep, recordStep, redoStep, undoStep } from "./lib/history.js";
 
-const SHAPES = [
-  { label: "Landscape", value: 1.3333 },
-  { label: "Square", value: 1 },
-  { label: "Portrait", value: 0.75 },
-];
-
 const PAPERS = [
+  { label: "Midnight Violet", value: DEFAULT_PAPER_COLOR },
   { label: "Cream", value: "#efe9dd" },
   { label: "Pure White", value: "#f8f6f1" },
   { label: "Vintage Kraft", value: "#cdb592" },
@@ -54,6 +61,22 @@ const POSTMARK_INKS = ["#1f2933", "#111111", "#8c2f2f", "#31543f"];
 
 const SCALES = [1, 2, 3];
 const DPIS = [150, 300, 600];
+
+/* the frame shapes a photo can be cropped to; 16:9 matches a phone video still */
+const FRAME_RATIOS = [
+  { label: "4:5", value: DEFAULT_RATIO },
+  { label: "1:1", value: 1 },
+  { label: "16:9", value: 16 / 9 },
+  { label: "9:16", value: 9 / 16 },
+];
+
+/* a photo's own shape, clamped to what the renderer accepts */
+const shotRatio = (el) => {
+  const w = el?.naturalWidth || el?.width || 0;
+  const h = el?.naturalHeight || el?.height || 0;
+  if (!w || !h) return null;
+  return +Math.min(MAX_RATIO, Math.max(MIN_RATIO, w / h)).toFixed(4);
+};
 
 /* the trim ratios real stamps are cut to */
 const RATIOS = [
@@ -73,7 +96,7 @@ const MAX_PHOTO_PX = 2000;
 /* how close, in canvas pixels, a pointer has to be to a corner grip */
 const HANDLE_HIT = 34;
 
-const SAMPLE_NOTE = "Sample loaded. Drag photo preview to adjust cutout.";
+const SAMPLE_NOTE = "Sample photo — drag to adjust";
 
 /* travel (px) a finger needs before we call it a drag rather than a scroll */
 const TOUCH_SLOP = 8;
@@ -93,22 +116,6 @@ const EXPORT_DEFAULTS = {
   pierce: false,
 };
 const SHEET_DEFAULTS = { page: "a4", mm: 40, bleed: 0 };
-
-/* enough photos to be useful, few enough decoded copies to hold at once */
-const BATCH_MAX = 12;
-
-/*
- * A decoded photo costs about four bytes a pixel, so twelve 2000 px squares is
- * close to 190 MB before any export decode — enough to kill a phone tab part
- * way through a batch. The budget keeps the queue inside what a mobile browser
- * will really hold; typical 3 MP photos still reach the full twelve.
- */
-const BATCH_PIXEL_BUDGET = 40 * 1000 * 1000;
-
-const photoPixels = (el) => Math.max(0, (el?.width || 0) * (el?.height || 0));
-
-/* the pair preview in the panel is painted at this width */
-const THUMB_W = 180;
 
 const makeId = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -178,39 +185,21 @@ async function preparePhoto(file) {
   return { el: canvas, blob: blob || file, file, downscaled: true };
 }
 
-/*
- * What the pair file will be, painted small and refreshed only once the look
- * settles: repainting it on every drag frame would cost more than the previews.
- */
-function PairThumb({ state, image, gap, pierce, sides }) {
-  const ref = useRef(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !image) return undefined;
-    const timer = window.setTimeout(() => {
-      const canvas = renderExportCanvas({
-        state,
-        image,
-        kind: "both",
-        scale: THUMB_W / CANVAS_W,
-        gap,
-        pierce,
-      });
-      el.width = canvas.width;
-      el.height = canvas.height;
-      el.getContext("2d").drawImage(canvas, 0, 0);
-    }, 140);
-    return () => window.clearTimeout(timer);
-  }, [state, image, gap, pierce]);
-
+/* one close glyph for the sheet, the postmark rows and the presets */
+function CloseIcon() {
   return (
-    <figure className="pair-thumb">
-      <canvas ref={ref} width={THUMB_W} height={THUMB_W * 2.5} aria-hidden="true" />
-      <figcaption>
-        Pair file · {sides.width} × {sides.height} px
-      </figcaption>
-    </figure>
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
   );
 }
 
@@ -234,7 +223,7 @@ function Group({ id, title, meta, open, onToggle, children }) {
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.4"
+          strokeWidth="1.5"
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
@@ -327,14 +316,10 @@ export default function App() {
     postmark: true,
     stamp: false,
     export: true,
-    sheet: false,
     presets: false,
-    batch: false,
   });
   const [toast, setToast] = useState(null);
   const [nudgeNote, setNudgeNote] = useState("");
-  const [batch, setBatch] = useState(() => []);
-  const [batchBusy, setBatchBusy] = useState(false);
 
   const photoRef = useRef(null);
   const stampRef = useRef(null);
@@ -343,7 +328,6 @@ export default function App() {
   const stampRefState = useRef(stamp);
   const ratioRef = useRef(ratio);
   const presetFileRef = useRef(null);
-  const batchFileRef = useRef(null);
   const exportImageRef = useRef({ file: null, el: null });
 
   const releaseExportImage = useCallback(() => {
@@ -395,20 +379,6 @@ export default function App() {
     [],
   );
 
-  /*
-   * Replacing the photo releases the old ImageBitmap: one 2000 px preview is
-   * several megabytes of decoded pixels, and a session can load a few of them.
-   */
-  const applyImage = useCallback((next) => {
-    const old = imageElRef.current;
-    if (old && old !== next.el && typeof old.close === "function" && !old.getContext) {
-      old.close();
-    }
-    imageElRef.current = next.el;
-    releaseExportImage();
-    setImage(next);
-  }, []);
-
   const toggleGroup = useCallback(
     (id) => setOpenGroups((groups) => ({ ...groups, [id]: !groups[id] })),
     [],
@@ -450,6 +420,8 @@ export default function App() {
     const id = imageId(image.el);
     const photoKey = [
       id,
+      /* a new frame ratio resizes both canvases, so both must repaint */
+      state.ratio,
       state.cx,
       state.cy,
       state.shape,
@@ -467,6 +439,7 @@ export default function App() {
     ].join("|");
     const stampKey = [
       id,
+      state.ratio,
       state.rotation,
       state.paper,
       state.bg,
@@ -580,8 +553,17 @@ export default function App() {
                   img.src = url;
                 });
           if (!alive) return;
-          /* only the downscaled copy is stored, so reloads export from it */
-          applyImage({ el, name: record.name || "Restored photo", file: null });
+          /*
+           * Only the downscaled copy is stored, so reloads export from it. A
+           * session written before frame ratios existed has no ratio to honour,
+           * so its photo sets the frame shape on the way back in.
+           */
+          applyImage({
+            el,
+            name: record.name || "Restored photo",
+            file: null,
+            matchRatio: !boot.current.hadLook && !boot.current.session?.stamp?.ratio,
+          });
         } catch {
           /* a stale record falls back to the sample rather than blocking boot */
         }
@@ -676,6 +658,41 @@ export default function App() {
     stampRefState.current = next;
     setStamp(next);
   }, []);
+
+  /*
+   * Replacing the photo releases the old ImageBitmap: one 2000 px preview is
+   * several megabytes of decoded pixels, and a session can load a few of them.
+   *
+   * An upload sets the frame to the photo's own shape, so a 16:9 or 3:2 shot is
+   * not forced through the default 4:5 crop. A session saved before ratios
+   * existed asks for the same match on restore (`matchRatio`); otherwise the
+   * restored photo keeps the ratio it was saved with. The panel can override
+   * either, and the next upload matches again.
+   */
+  const applyImage = useCallback(
+    (next) => {
+      const old = imageElRef.current;
+      if (old && old !== next.el && typeof old.close === "function" && !old.getContext) {
+        old.close();
+      }
+      imageElRef.current = next.el;
+      releaseExportImage();
+      setImage(next);
+
+      const shot = next.file || next.matchRatio ? shotRatio(next.el) : null;
+      if (!shot) return;
+      if (next.file) {
+        commit({ ratio: shot });
+        return;
+      }
+      /* restoring is not an edit: match the frame without a history step */
+      if (Math.abs((stampRefState.current.ratio ?? DEFAULT_RATIO) - shot) < 0.001) return;
+      const matched = { ...stampRefState.current, ratio: shot };
+      stampRefState.current = matched;
+      setStamp(matched);
+    },
+    [commit],
+  );
 
   /* every stack move comes from src/lib/history.js, so the rules have tests */
   const applyStep = useCallback((step) => {
@@ -834,11 +851,12 @@ export default function App() {
 
   const clientToCanvas = (canvas, clientX, clientY) => {
     const rect = canvas.getBoundingClientRect();
+    const { W, H } = frameSize(stampRefState.current);
     return {
-      x: ((clientX - rect.left) / rect.width) * CANVAS_W,
-      y: ((clientY - rect.top) / rect.height) * CANVAS_H,
-      scaleX: CANVAS_W / rect.width,
-      scaleY: CANVAS_H / rect.height,
+      x: ((clientX - rect.left) / rect.width) * W,
+      y: ((clientY - rect.top) / rect.height) * H,
+      scaleX: W / rect.width,
+      scaleY: H / rect.height,
     };
   };
 
@@ -1080,8 +1098,9 @@ export default function App() {
     if (!canvas) return null;
     const { x, y } = clientToCanvas(canvas, clientX, clientY);
     const rad = (-stamp.rotation * Math.PI) / 180;
-    const cx = CANVAS_W / 2;
-    const cy = CANVAS_H / 2;
+    const { W, H } = frameSize(stamp);
+    const cx = W / 2;
+    const cy = H / 2;
     const dx = x - cx;
     const dy = y - cy;
 
@@ -1091,7 +1110,7 @@ export default function App() {
 
     for (let i = stamp.postmarks.length - 1; i >= 0; i--) {
       const pm = stamp.postmarks[i];
-      const layout = postmarkLayout(pm);
+      const layout = postmarkLayout(pm, W, H);
       if (Math.hypot(px - layout.cx, py - layout.cy) <= layout.r * 1.16) return pm;
     }
     return null;
@@ -1139,11 +1158,12 @@ export default function App() {
     const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
     const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
 
+    const { W, H } = frameSize(stamp);
     updatePostmark(
       drag.id,
       {
-        x: clampUnit(drag.x + rx / CANVAS_W),
-        y: clampUnit(drag.y + ry / CANVAS_H),
+        x: clampUnit(drag.x + rx / W),
+        y: clampUnit(drag.y + ry / H),
       },
       { coalesce: true },
     );
@@ -1268,17 +1288,23 @@ export default function App() {
     mm: sheetOpts.mm,
     aspect: trimBounds.h / Math.max(1, trimBounds.w),
   });
-  const frameBounds = exportOpts.trim ? trimBounds : { w: CANVAS_W, h: CANVAS_H };
+  /* both previews and every export take their height from the frame ratio */
+  const frameShape = frameSize(stamp);
+  /* the loaded photo's own shape, offered as a one-click frame ratio */
+  const photoW = image.el?.naturalWidth || image.el?.width || 0;
+  const photoH = image.el?.naturalHeight || image.el?.height || 0;
+  const photoRatio = shotRatio(image.el);
+  const frameBounds = exportOpts.trim ? trimBounds : { w: frameShape.W, h: frameShape.H };
   const printPx = ((exportOpts.mm / 25.4) * exportOpts.dpi) / 1;
   const wantedScale = exportOpts.print ? printPx / Math.max(1, frameBounds.w) : exportOpts.scale;
   /* a print size describes the trimmed stamp tile; a pane is always a full frame */
   const paneWanted = exportOpts.print ? exportOpts.scale : wantedScale;
   const exportScale = Math.min(wantedScale, MAX_EXPORT_PX / Math.max(frameBounds.w, frameBounds.h));
   /* the cutout is always the whole photo frame, so it is capped against that */
-  const cutoutScale = Math.min(paneWanted, MAX_EXPORT_PX / Math.max(CANVAS_W, CANVAS_H));
+  const cutoutScale = Math.min(paneWanted, MAX_EXPORT_PX / Math.max(frameShape.W, frameShape.H));
   const cutoutSides = {
-    w: Math.max(1, Math.round(CANVAS_W * cutoutScale)),
-    h: Math.max(1, Math.round(CANVAS_H * cutoutScale)),
+    w: Math.max(1, Math.round(frameShape.W * cutoutScale)),
+    h: Math.max(1, Math.round(frameShape.H * cutoutScale)),
   };
   /*
    * The pair defaults to a shareable 1080 px wide image: two panes at 2× is a
@@ -1286,8 +1312,11 @@ export default function App() {
    */
   const pairGap = Math.max(0, exportOpts.pairGap);
   const pairWanted = exportOpts.pairSize === "share" ? Math.min(1, paneWanted) : paneWanted;
-  const bothScale = Math.min(Math.max(0.05, pairWanted), MAX_EXPORT_PX / (CANVAS_H * 2 + pairGap));
-  const bothSides = pairLayout({ scale: bothScale, gap: pairGap });
+  const bothScale = Math.min(
+    Math.max(0.05, pairWanted),
+    MAX_EXPORT_PX / (frameShape.H * 2 + pairGap),
+  );
+  const bothSides = pairLayout({ scale: bothScale, gap: pairGap, frameH: frameShape.H });
   const exportSides = {
     w: Math.max(1, Math.round(frameBounds.w * exportScale)),
     h: Math.max(1, Math.round(frameBounds.h * exportScale)),
@@ -1296,9 +1325,12 @@ export default function App() {
   const printCapped = exportOpts.print && wantedScale > exportScale + 0.001;
   const cutoutCapped = paneWanted > cutoutScale + 0.001;
   const bothCapped = pairWanted > bothScale + 0.001;
-
-  /* the batch keeps decoded bitmaps, so its memory is the sum of their pixels */
-  const batchPx = batch.reduce((sum, item) => sum + photoPixels(item.el), 0);
+  /* the download buttons carry their own size, so the panel needs no readout lines */
+  const stampSizeLabel = exportOpts.print
+    ? `${exportOpts.mm} × ${printHeightMm.toFixed(1)} mm`
+    : `${exportSides.w} × ${exportSides.h} px`;
+  const cutoutSizeLabel = `${cutoutSides.w} × ${cutoutSides.h} px`;
+  const pairSizeLabel = `${bothSides.width} × ${bothSides.height} px`;
 
   /*
    * The preview draws the 2000 px copy, but an export must not upscale it: the
@@ -1395,113 +1427,6 @@ export default function App() {
     );
   };
 
-  /* ---------------------------------------------------------------- batch -- */
-
-  const batchPairName = (item) =>
-    `${(item.name || "photo").replace(/\.[^.]+$/, "")}-stamp-and-cutout.png`;
-
-  /* the same look, rendered for another photo: the batch never touches the look */
-  const pairBlobFor = (el) =>
-    canvasPng(
-      renderExportCanvas({
-        state: stamp,
-        image: el,
-        kind: "both",
-        scale: bothScale,
-        gap: pairGap,
-        pierce: exportOpts.pierce,
-      }),
-      { quiet: true },
-    );
-
-  const addBatchFiles = async (files) => {
-    const list = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
-    if (!list.length) {
-      showToast("Those files aren’t images the browser can open.", true);
-      return;
-    }
-    const room = Math.max(0, BATCH_MAX - batch.length);
-    if (!room) {
-      showToast(`The batch holds ${BATCH_MAX} photos — remove one to add another.`, true);
-      return;
-    }
-    const loaded = [];
-    let used = batchPx;
-    let outOfMemory = false;
-    for (const file of list.slice(0, room)) {
-      const prepared = await preparePhoto(file);
-      if (!prepared?.el) continue;
-      const px = photoPixels(prepared.el);
-      if (used + px > BATCH_PIXEL_BUDGET) {
-        /* refuse before the queue holds more bitmaps than the tab can keep */
-        prepared.el.close?.();
-        outOfMemory = true;
-        continue;
-      }
-      used += px;
-      loaded.push({ id: makeId(), name: file.name, el: prepared.el });
-    }
-    if (!loaded.length) {
-      showToast(
-        outOfMemory
-          ? "The batch is already holding its full share of memory — remove a photo first."
-          : "Those photos couldn’t be decoded. JPEG, PNG or WebP work best.",
-        true,
-      );
-      return;
-    }
-    setBatch((prev) => [...prev, ...loaded]);
-    const skipped = list.length - loaded.length;
-    showToast(
-      `Added ${loaded.length} photo${loaded.length === 1 ? "" : "s"} to the batch.` +
-        (outOfMemory
-          ? ` Skipped ${skipped} — the batch is full on memory.`
-          : skipped > 0
-            ? ` Skipped ${skipped}.`
-            : ""),
-    );
-  };
-
-  const removeBatchPhoto = (id) => {
-    setBatch((prev) => {
-      const gone = prev.find((item) => item.id === id);
-      if (gone && typeof gone.el.close === "function") gone.el.close();
-      return prev.filter((item) => item.id !== id);
-    });
-  };
-
-  const downloadBatchOne = async (item) => {
-    const blob = await pairBlobFor(item.el);
-    if (!blob) {
-      showToast("That pair couldn’t be encoded — try a smaller pair size.", true);
-      return;
-    }
-    saveBlob(blob, batchPairName(item));
-    showToast(`Saved ${batchPairName(item)} — ${bothSides.width} × ${bothSides.height} px.`);
-  };
-
-  /* one click per file: a burst of downloads in one tick is what browsers drop */
-  const downloadBatch = async () => {
-    if (!batch.length || batchBusy) return;
-    setBatchBusy(true);
-    let saved = 0;
-    for (const item of batch) {
-      const blob = await pairBlobFor(item.el);
-      if (blob) {
-        saveBlob(blob, batchPairName(item));
-        saved++;
-      }
-      await new Promise((resolve) => window.setTimeout(resolve, 600));
-    }
-    setBatchBusy(false);
-    showToast(
-      saved
-        ? `Saved ${saved} pair${saved === 1 ? "" : "s"} at ${bothSides.width} × ${bothSides.height} px.`
-        : "None of those pairs could be encoded.",
-      !saved,
-    );
-  };
-
   const downloadSheet = async () => {
     const { canvas, plan } = renderSheet({
       state: stamp,
@@ -1537,16 +1462,6 @@ export default function App() {
 
   /* the pair is the file people actually paste into a chat or a design app */
   const copyPair = () => copyImage("both", "Pair");
-
-  /* a scale card to print, so a shrinking printer is caught before the cut */
-  const downloadCalibration = async () => {
-    const { canvas, plan } = renderCalibration({ state: stamp, mm: exportOpts.mm });
-    const saved = await saveCanvas(canvas, `${baseName()}-scale-check.png`);
-    if (!saved) return;
-    showToast(
-      `Saved the scale check at ${plan.dpi} dpi — print it at 100% and measure the 100 mm line.`,
-    );
-  };
 
   /* -------------------------------------------------------------- presets -- */
 
@@ -1656,9 +1571,6 @@ export default function App() {
   const framingIsDefault =
     frame.rotate === DEFAULT_FRAME.rotate && frame.flipX === DEFAULT_FRAME.flipX;
   const historySteps = historyRef.current;
-  const touchHint =
-    "On touch: drag sideways (or from a postmark) to move, swipe to scroll, pinch the photo to zoom.";
-  const closeSheet = () => setSheetOpen(false);
 
   /*
    * The panel is rebuilt with the rest of the app. A hand-maintained version
@@ -1667,13 +1579,13 @@ export default function App() {
    * only skipped unrelated updates and could silently freeze a missed field.
    */
   const panel = (
-    <section className={canvasClass("panel", sheetOpen && "open")} aria-label="Controls">
-      <div className="sheet-head">
-        <span>Controls</span>
-        <button type="button" aria-label="Close controls" onClick={closeSheet}>
-          ×
-        </button>
-      </div>
+    <SheetContent className="panel" aria-label="Controls">
+      <SheetHeader>
+        <SheetTitle>Controls</SheetTitle>
+        <SheetClose aria-label="Close controls">
+          <CloseIcon />
+        </SheetClose>
+      </SheetHeader>
 
       <Group id="photo" title="Photo" open={openGroups.photo} onToggle={() => toggleGroup("photo")}>
         <input
@@ -1691,7 +1603,7 @@ export default function App() {
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.2"
+            strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -1699,16 +1611,43 @@ export default function App() {
             <polyline points="17 8 12 3 7 8" />
             <line x1="12" y1="3" x2="12" y2="15" />
           </svg>
-          Upload Custom Photo
+          Upload photo
         </button>
         <p className="note" title={image.name}>
           {image.name}
         </p>
-        <p className="hint">Or paste a screenshot with Ctrl+V (⌘V on a Mac).</p>
+
+        {/* the frame follows the photo: an upload picks its shape automatically */}
+        <div className="grp">
+          <span className="lab">Frame ratio</span>
+          <div className="seg" role="group" aria-label="Frame ratio">
+            {FRAME_RATIOS.map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                aria-pressed={Math.abs((stamp.ratio ?? DEFAULT_RATIO) - option.value) < 1e-6}
+                onClick={() => commit({ ratio: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn ghost mini"
+            type="button"
+            disabled={!photoRatio}
+            aria-pressed={
+              photoRatio ? Math.abs((stamp.ratio ?? DEFAULT_RATIO) - photoRatio) < 0.01 : false
+            }
+            onClick={() => photoRatio && commit({ ratio: +photoRatio.toFixed(4) })}
+          >
+            Match Photo{photoRatio ? ` · ${photoW} × ${photoH}` : ""}
+          </button>
+        </div>
 
         <div className="grp">
           <label className="lab" htmlFor="toneBright">
-            Brightness: <span>{tone.brightness}%</span>
+            Brightness <span>{tone.brightness}%</span>
           </label>
           <input
             id="toneBright"
@@ -1719,8 +1658,8 @@ export default function App() {
             aria-valuetext={`${tone.brightness} percent`}
             onChange={(event) => setTone({ brightness: Number(event.target.value) })}
           />
-          <label className="lab" htmlFor="toneContrast" style={{ marginTop: "0.3rem" }}>
-            Contrast: <span>{tone.contrast}%</span>
+          <label className="lab" htmlFor="toneContrast">
+            Contrast <span>{tone.contrast}%</span>
           </label>
           <input
             id="toneContrast"
@@ -1731,8 +1670,8 @@ export default function App() {
             aria-valuetext={`${tone.contrast} percent`}
             onChange={(event) => setTone({ contrast: Number(event.target.value) })}
           />
-          <label className="lab" htmlFor="toneSaturation" style={{ marginTop: "0.3rem" }}>
-            Saturation: <span>{tone.saturation}%</span>
+          <label className="lab" htmlFor="toneSaturation">
+            Saturation <span>{tone.saturation}%</span>
           </label>
           <input
             id="toneSaturation"
@@ -1749,7 +1688,7 @@ export default function App() {
             disabled={toneIsDefault}
             onClick={() => commit((prev) => ({ ...prev, tone: { ...DEFAULT_TONE } }))}
           >
-            Reset Photo Tone
+            Reset tone
           </button>
         </div>
       </Group>
@@ -1762,7 +1701,7 @@ export default function App() {
         onToggle={() => toggleGroup("postmark")}
       >
         <button className="btn ghost" type="button" onClick={addPostmark}>
-          + Add Postmark
+          Add postmark
         </button>
 
         {stamp.postmarks.length > 0 && (
@@ -1783,7 +1722,7 @@ export default function App() {
                   aria-label={`Remove postmark ${index + 1}`}
                   onClick={() => removePostmark(pm.id)}
                 >
-                  ×
+                  <CloseIcon />
                 </button>
               </div>
             ))}
@@ -1890,7 +1829,7 @@ export default function App() {
             </div>
 
             <label className="lab" htmlFor="pmOpacity">
-              Ink Opacity: <span>{Math.round(activePostmark.opacity * 100)}%</span>
+              Ink opacity <span>{Math.round(activePostmark.opacity * 100)}%</span>
             </label>
             <input
               id="pmOpacity"
@@ -1909,7 +1848,7 @@ export default function App() {
             />
 
             <label className="lab" htmlFor="pmScale">
-              Mark Size: <span>{activePostmark.scale.toFixed(2)}×</span>
+              Mark size <span>{activePostmark.scale.toFixed(2)}×</span>
             </label>
             <input
               id="pmScale"
@@ -1928,7 +1867,7 @@ export default function App() {
             />
 
             <label className="lab" htmlFor="pmRotation">
-              Mark Rotation: <span>{activePostmark.rotation}°</span>
+              Mark rotation <span>{activePostmark.rotation}°</span>
             </label>
             <input
               id="pmRotation"
@@ -1945,8 +1884,6 @@ export default function App() {
                 )
               }
             />
-
-            <p className="hint">Drag the mark on the isolated stamp to place it.</p>
           </>
         )}
       </Group>
@@ -1954,7 +1891,7 @@ export default function App() {
       <Group id="stamp" title="Stamp" open={openGroups.stamp} onToggle={() => toggleGroup("stamp")}>
         <div className="grp">
           <label className="lab" htmlFor="rot">
-            Stamp Rotation Angle: <span>{stamp.rotation}°</span>
+            Stamp rotation <span>{stamp.rotation}°</span>
           </label>
           <input
             id="rot"
@@ -1970,26 +1907,7 @@ export default function App() {
         </div>
 
         <div className="grp">
-          <span className="lab">Stamp Aspect</span>
-          <div className="seg" role="group" aria-label="Stamp shape">
-            {SHAPES.map((shape) => (
-              <button
-                key={shape.label}
-                type="button"
-                aria-pressed={stamp.shape === shape.value}
-                onClick={() => {
-                  commit({ shape: shape.value });
-                  setRatio(null);
-                }}
-              >
-                {shape.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grp">
-          <span className="lab">Cut Window Ratio</span>
+          <span className="lab">Cut window ratio</span>
           <div className="seg" role="group" aria-label="Cut window ratio lock">
             {RATIOS.map((option) => (
               <button
@@ -2005,15 +1923,11 @@ export default function App() {
               </button>
             ))}
           </div>
-          <p className="hint">
-            Drag a corner grip on the photo to resize the cut window. A locked ratio holds its
-            proportions; the aspect buttons above unlock it.
-          </p>
         </div>
 
         <div className="grp">
           <label className="lab" htmlFor="size">
-            Stamp Scale: <span>{Math.round(stamp.size * 100)}%</span>
+            Stamp scale <span>{Math.round(stamp.size * 100)}%</span>
           </label>
           <input
             id="size"
@@ -2030,7 +1944,7 @@ export default function App() {
 
         <div className="grp">
           <label className="lab" htmlFor="perf">
-            Tooth Density: <span>{stamp.perf}</span>
+            Tooth density <span>{stamp.perf}</span>
           </label>
           <input
             id="perf"
@@ -2045,7 +1959,7 @@ export default function App() {
 
         <div className="grp">
           <label className="lab" htmlFor="px">
-            Horizontal Position: <span>{Math.round(stamp.cx * 100)}%</span>
+            Horizontal position <span>{Math.round(stamp.cx * 100)}%</span>
           </label>
           <input
             id="px"
@@ -2058,8 +1972,8 @@ export default function App() {
               commit({ cx: Number(event.target.value) / 100 }, { coalesce: true })
             }
           />
-          <label className="lab" htmlFor="py" style={{ marginTop: "0.3rem" }}>
-            Vertical Position: <span>{Math.round(stamp.cy * 100)}%</span>
+          <label className="lab" htmlFor="py">
+            Vertical position <span>{Math.round(stamp.cy * 100)}%</span>
           </label>
           <input
             id="py"
@@ -2072,16 +1986,12 @@ export default function App() {
               commit({ cy: Number(event.target.value) / 100 }, { coalesce: true })
             }
           />
-          <p className="hint">
-            Tip: drag either preview to move the cut window; arrow keys nudge it (Shift is faster).
-          </p>
-          <p className="hint">{touchHint}</p>
         </div>
 
         <div className="grp">
-          <span className="lab">Photo Framing</span>
+          <span className="lab">Photo framing</span>
           <label className="lab" htmlFor="zoom">
-            Zoom: <span>{Math.round(frame.zoom * 100)}%</span>
+            Zoom <span>{Math.round(frame.zoom * 100)}%</span>
           </label>
           <input
             id="zoom"
@@ -2102,7 +2012,7 @@ export default function App() {
           />
 
           <label className="lab" htmlFor="straighten">
-            Straighten: <span>{frame.rotate}°</span>
+            Straighten <span>{frame.rotate}°</span>
           </label>
           <input
             id="straighten"
@@ -2134,7 +2044,7 @@ export default function App() {
                 }))
               }
             >
-              Flip Horizontal
+              Flip horizontal
             </button>
             <button
               className="btn ghost mini"
@@ -2144,13 +2054,13 @@ export default function App() {
                 commit((prev) => ({ ...prev, frame: { ...DEFAULT_FRAME, zoom: prev.frame.zoom } }))
               }
             >
-              Reset Framing
+              Reset framing
             </button>
           </div>
         </div>
 
         <div className="grp">
-          <span className="lab">Paper Stock Tint</span>
+          <span className="lab">Paper stock</span>
           <div className="sw" role="group" aria-label="Paper colour">
             {PAPERS.map((paper) => (
               <button
@@ -2167,7 +2077,7 @@ export default function App() {
         </div>
 
         <div className="grp">
-          <span className="lab">Stamp Background</span>
+          <span className="lab">Background</span>
           <div className="seg" role="group" aria-label="Stamp image background">
             {BACKGROUNDS.map((background) => (
               <button
@@ -2185,7 +2095,8 @@ export default function App() {
 
       <Group
         id="export"
-        title="Export"
+        title="Output"
+        meta={`${sheetPlanNow.count} tiles`}
         open={openGroups.export}
         onToggle={() => toggleGroup("export")}
       >
@@ -2275,7 +2186,7 @@ export default function App() {
           </div>
         )}
 
-        <span className="lab">Pair File</span>
+        <span className="lab">Pair file</span>
         <div className="seg" role="group" aria-label="Pair resolution">
           <button
             type="button"
@@ -2294,7 +2205,7 @@ export default function App() {
         </div>
 
         <label className="lab" htmlFor="pairGap">
-          Pair Gap: <span>{pairGap} px</span>
+          Pair gap <span>{pairGap} px</span>
         </label>
         <input
           id="pairGap"
@@ -2309,7 +2220,7 @@ export default function App() {
           }
         />
 
-        <span className="lab">Cut Window</span>
+        <span className="lab">Cut window</span>
         <div className="seg" role="group" aria-label="Cut window fill">
           <button
             type="button"
@@ -2327,28 +2238,6 @@ export default function App() {
           </button>
         </div>
 
-        <p className="hint">
-          Stamp PNG: {exportSides.w} × {exportSides.h} px
-          {exportOpts.trim ? " (cropped)" : ""}
-          {exportOpts.print
-            ? ` · ${exportOpts.mm} × ${printHeightMm.toFixed(1)} mm at ${exportOpts.dpi} dpi`
-            : ""}
-        </p>
-        <p className="hint">
-          Cutout PNG: {cutoutSides.w} × {cutoutSides.h} px — the whole photo with the stamp window
-          cut into it.
-        </p>
-        <p className="hint">
-          Pair PNG: {bothSides.width} × {bothSides.height} px — the stamp above the photo, as one
-          image.
-        </p>
-        <PairThumb
-          state={stamp}
-          image={image.el}
-          gap={pairGap}
-          pierce={exportOpts.pierce}
-          sides={bothSides}
-        />
         {printCapped && (
           <p className="hint warn">
             Stamp capped at {MAX_EXPORT_PX} px — lower the width or DPI for the size you asked for.
@@ -2374,7 +2263,7 @@ export default function App() {
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.2"
+              strokeWidth="1.5"
               strokeLinecap="round"
               strokeLinejoin="round"
             >
@@ -2382,44 +2271,33 @@ export default function App() {
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            Download Stamp
+            <span className="btn-text">
+              Download Stamp
+              <span className="btn-size">{stampSizeLabel}</span>
+            </span>
           </button>
           <button className="btn ghost mini" type="button" onClick={copyStamp}>
             Copy
           </button>
         </div>
         <button className="btn ghost" type="button" onClick={downloadPhoto}>
-          Download Photo Cutout
+          <span className="btn-text">
+            Download photo cutout
+            <span className="btn-size">{cutoutSizeLabel}</span>
+          </span>
         </button>
         <div className="row export-actions">
           <button className="btn ghost" type="button" onClick={downloadPair}>
-            Download Pair
+            <span className="btn-text">
+              Download Pair
+              <span className="btn-size">{pairSizeLabel}</span>
+            </span>
           </button>
           <button className="btn ghost mini" type="button" onClick={copyPair}>
             Copy
           </button>
         </div>
-        <p className="hint">
-          One file with the stamp above the photo — the pair, not two downloads. Copy pastes it
-          straight into a chat or a design app.
-        </p>
-
-        <button className="btn ghost" type="button" onClick={downloadCalibration}>
-          Download Scale Check
-        </button>
-        <p className="hint">
-          300 dpi card with a 100 mm ruler and the stamp at {exportOpts.mm} mm. Print it at 100% and
-          measure — if the line is short, the printer is shrinking your stamp.
-        </p>
-      </Group>
-
-      <Group
-        id="sheet"
-        title="Print Sheet"
-        meta={`${sheetPlanNow.count} tiles`}
-        open={openGroups.sheet}
-        onToggle={() => toggleGroup("sheet")}
-      >
+        <span className="lab">Print sheet</span>
         <div className="seg" role="group" aria-label="Sheet page size">
           <button
             type="button"
@@ -2438,7 +2316,7 @@ export default function App() {
         </div>
 
         <label className="lab" htmlFor="sheetMm">
-          Tile Width: <span>{sheetPlanNow.tileMm} mm</span>
+          Tile width <span>{sheetPlanNow.tileMm} mm</span>
         </label>
         <input
           id="sheetMm"
@@ -2454,7 +2332,7 @@ export default function App() {
         />
 
         <label className="lab" htmlFor="sheetBleed">
-          Bleed: <span>{sheetOpts.bleed} mm</span>
+          Bleed <span>{sheetOpts.bleed} mm</span>
         </label>
         <input
           id="sheetBleed"
@@ -2469,11 +2347,6 @@ export default function App() {
           }
         />
 
-        <p className="hint">
-          {sheetPlanNow.label} · 300 dpi · {sheetPlanNow.cols} × {sheetPlanNow.rows} ={" "}
-          {sheetPlanNow.count} tiles · {sheetPlanNow.tileMm} × {sheetPlanNow.tileMmH} mm · cut marks
-          {sheetOpts.bleed > 0 ? ` · ${sheetOpts.bleed} mm bleed` : ""}
-        </p>
         {sheetPlanNow.clamped && (
           <p className="hint warn">
             Tiles shrink to {sheetPlanNow.tileMm} mm so the grid fits the page.
@@ -2481,89 +2354,13 @@ export default function App() {
         )}
 
         <button className="btn ghost" type="button" onClick={downloadSheet}>
-          Download Print Sheet
+          Download print sheet
         </button>
-      </Group>
-
-      <Group
-        id="batch"
-        title="Batch"
-        meta={batch.length ? `${batch.length} photo${batch.length === 1 ? "" : "s"}` : "none"}
-        open={openGroups.batch}
-        onToggle={() => toggleGroup("batch")}
-      >
-        <input
-          ref={batchFileRef}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(event) => {
-            addBatchFiles(event.target.files);
-            event.target.value = "";
-          }}
-        />
-        <button className="btn ghost" type="button" onClick={() => batchFileRef.current?.click()}>
-          Add Photos
-        </button>
-
-        {batch.length > 0 ? (
-          <div className="pm-list">
-            {batch.map((item) => (
-              <div className="pm-item" key={item.id}>
-                <span className="dot" style={{ background: "#68c3a5" }} />
-                <span className="pm-name" title={item.name}>
-                  {item.name}
-                </span>
-                <button
-                  type="button"
-                  className="pm-del"
-                  aria-label={`Save the pair for ${item.name}`}
-                  title="Save this pair"
-                  onClick={() => downloadBatchOne(item)}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  className="pm-del"
-                  aria-label={`Remove ${item.name} from the batch`}
-                  onClick={() => removeBatchPhoto(item.id)}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="hint">
-            Add a few photos and each one gets this look at the pair size above — no re-setup per
-            file.
-          </p>
-        )}
-
-        {batch.length > 0 && (
-          <button className="btn ghost" type="button" onClick={downloadBatch} disabled={batchBusy}>
-            {batchBusy
-              ? "Saving pairs…"
-              : `Download ${batch.length} Pair${batch.length === 1 ? "" : "s"}`}
-          </button>
-        )}
-        <p className="hint">
-          One download per photo, {bothSides.width} × {bothSides.height} px each. Chrome may ask
-          once to allow multiple downloads.
-        </p>
-        {batchPx > BATCH_PIXEL_BUDGET * 0.8 && (
-          <p className="hint warn">
-            Batch memory: {Math.round(batchPx / 1e6)} of {Math.round(BATCH_PIXEL_BUDGET / 1e6)} MP
-            held open — remove a photo before adding more.
-          </p>
-        )}
       </Group>
 
       <Group
         id="presets"
-        title="Presets & History"
+        title="Presets and history"
         open={openGroups.presets}
         onToggle={() => toggleGroup("presets")}
       >
@@ -2596,14 +2393,12 @@ export default function App() {
                   aria-label={`Delete preset ${preset.name}`}
                   onClick={() => deletePreset(preset.id)}
                 >
-                  ×
+                  <CloseIcon />
                 </button>
               </span>
             ))}
           </div>
-        ) : (
-          <p className="hint">Saved looks appear here and survive a refresh.</p>
-        )}
+        ) : null}
 
         <input
           ref={presetFileRef}
@@ -2617,20 +2412,20 @@ export default function App() {
         />
         <div className="row">
           <button className="btn ghost mini" type="button" onClick={exportPresets}>
-            Export File
+            Export file
           </button>
           <button
             className="btn ghost mini"
             type="button"
             onClick={() => presetFileRef.current?.click()}
           >
-            Import File
+            Import file
           </button>
         </div>
 
         <div className="row">
           <button className="btn ghost mini" type="button" onClick={resetAll}>
-            Reset All
+            Reset all
           </button>
         </div>
 
@@ -2655,192 +2450,189 @@ export default function App() {
                 );
               })}
           </div>
-        ) : (
-          <p className="hint">Edits show up here, newest first.</p>
-        )}
+        ) : null}
 
         <button className="btn ghost mini" type="button" onClick={shareLook}>
-          Copy Share Link
+          Copy share link
         </button>
-        <p className="hint">
-          The link carries this look once; after it loads, changes are saved to your own browser.
-        </p>
       </Group>
-    </section>
+
+      <SheetFooter>
+        <button className="btn" type="button" onClick={downloadStamp}>
+          Download stamp
+        </button>
+      </SheetFooter>
+    </SheetContent>
   );
 
   return (
-    <main className="app">
-      <header>
-        <div className="title-wrap">
-          <h1>Stamp Cutter Studio</h1>
-          <p>
-            Interactive postage generator — drag, rotate and scale cutouts, cancel them with a
-            postmark, then export trimmed PNGs, a print-ready file or a printable sheet.
-          </p>
-        </div>
-        <div className="head-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Undo"
-            title="Undo (Ctrl+Z)"
-            onClick={undo}
-            disabled={undoCount === 0}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M9 14L4 9l5-5" />
-              <path d="M4 9h9a6 6 0 0 1 0 12H9" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Redo"
-            title="Redo (Ctrl+Shift+Z)"
-            onClick={redo}
-            disabled={redoCount === 0}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M15 14l5-5-5-5" />
-              <path d="M20 9h-9a6 6 0 0 0 0 12h4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="theme-toggle"
-            aria-pressed={theme === "paper"}
-            title="Switch between the studio and the paper theme"
-            onClick={() => setTheme(theme === "paper" ? "dark" : "paper")}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              {theme === "paper" ? (
-                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-              ) : (
-                <>
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-                </>
-              )}
-            </svg>
-            {theme === "paper" ? "Studio" : "Paper"}
-          </button>
-          <div className="tagline">
-            <span>✦ Live Canvas Preview</span>
+    <>
+      {/* fixed behind everything; the Paper theme uses a light star palette */}
+      <SpaceBackground lightMode={theme === "paper"} />
+      <main className="app">
+        <header>
+          <div className="title-wrap">
+            <h1>
+              <img
+                className="brand-logo"
+                src={`${import.meta.env.BASE_URL}stamp-cutter-studio-logo.svg`}
+                alt="Stamp Cutter Studio"
+              />
+            </h1>
           </div>
-        </div>
-      </header>
-
-      <div className="stage">
-        <figure>
-          <div className="canvas-frame">
-            <canvas
-              ref={stampRef}
-              width={CANVAS_W}
-              height={CANVAS_H}
-              tabIndex={0}
-              aria-label="Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
-              className={canvasClass(stamp.bg === "clear" && "chk", dragActive && "over")}
-              onPointerDown={onStampPointerDown}
-              onPointerMove={onStampPointerMove}
-              onPointerUp={endPointer}
-              onPointerCancel={endPointer}
-              onKeyDown={nudgePostmark}
-              {...dropHandlers}
-            />
+          <div className="head-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Undo"
+              title="Undo (Ctrl+Z)"
+              onClick={undo}
+              disabled={undoCount === 0}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 14L4 9l5-5" />
+                <path d="M4 9h9a6 6 0 0 1 0 12H9" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Redo"
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={redo}
+              disabled={redoCount === 0}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 14l5-5-5-5" />
+                <path d="M20 9h-9a6 6 0 0 0 0 12h4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="theme-toggle"
+              aria-pressed={theme === "paper"}
+              title="Switch between the studio and the paper theme"
+              onClick={() => setTheme(theme === "paper" ? "dark" : "paper")}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {theme === "paper" ? (
+                  <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+                ) : (
+                  <>
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                  </>
+                )}
+              </svg>
+              {theme === "paper" ? "Studio" : "Paper"}
+            </button>
           </div>
-          <figcaption>Isolated Stamp</figcaption>
-        </figure>
+        </header>
 
-        <figure>
-          <div className="canvas-frame">
-            <canvas
-              ref={photoRef}
-              width={CANVAS_W}
-              height={CANVAS_H}
-              tabIndex={0}
-              aria-label="Photo with cutout preview. Drag the cut window to move it, pinch to zoom and straighten, or use the arrow keys."
-              className={canvasClass(dragActive && "over")}
-              style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
-              onPointerDown={onPhotoPointerDown}
-              onPointerMove={onPhotoPointerMove}
-              onPointerUp={endPointer}
-              onPointerCancel={endPointer}
-              onKeyDown={nudgeCut}
-              {...dropHandlers}
-            />
-          </div>
-          <figcaption>Photo with Stamp Hole</figcaption>
-        </figure>
-      </div>
+        <div className="stage">
+          <figure>
+            <div className="canvas-frame">
+              <canvas
+                ref={stampRef}
+                width={frameShape.W}
+                height={frameShape.H}
+                tabIndex={0}
+                aria-label="Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
+                className={canvasClass(stamp.bg === "clear" && "chk", dragActive && "over")}
+                onPointerDown={onStampPointerDown}
+                onPointerMove={onStampPointerMove}
+                onPointerUp={endPointer}
+                onPointerCancel={endPointer}
+                onKeyDown={nudgePostmark}
+                {...dropHandlers}
+              />
+            </div>
+            <figcaption>Isolated stamp</figcaption>
+          </figure>
 
-      <button
-        type="button"
-        className={canvasClass("scrim", sheetOpen && "on")}
-        aria-label="Close controls"
-        onClick={closeSheet}
-      />
-
-      {panel}
-
-      <div className="dock" role="toolbar" aria-label="Quick actions">
-        <button type="button" onClick={() => fileRef.current?.click()}>
-          Photo
-        </button>
-        <button type="button" onClick={addPostmark}>
-          + Mark
-        </button>
-        <button type="button" onClick={undo} disabled={undoCount === 0}>
-          Undo
-        </button>
-        <button type="button" className="primary" onClick={downloadStamp}>
-          Stamp
-        </button>
-        <button type="button" onClick={() => setSheetOpen(true)}>
-          Controls
-        </button>
-      </div>
-
-      {/* the cut window moves with the arrow keys, so say where it is */}
-      <p className="sr-only" role="status" aria-live="polite">
-        {nudgeNote}
-      </p>
-
-      {toast && (
-        <div className={canvasClass("toast", toast.bad && "bad")} role="status">
-          {toast.text}
+          <figure>
+            <div className="canvas-frame">
+              <canvas
+                ref={photoRef}
+                width={frameShape.W}
+                height={frameShape.H}
+                tabIndex={0}
+                aria-label="Photo with cutout preview. Drag the cut window to move it, pinch to zoom and straighten, or use the arrow keys."
+                className={canvasClass(dragActive && "over")}
+                style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
+                onPointerDown={onPhotoPointerDown}
+                onPointerMove={onPhotoPointerMove}
+                onPointerUp={endPointer}
+                onPointerCancel={endPointer}
+                onKeyDown={nudgeCut}
+                {...dropHandlers}
+              />
+            </div>
+            <figcaption>Photo with stamp hole</figcaption>
+          </figure>
         </div>
-      )}
-    </main>
+
+        <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+          {panel}
+
+          <div className="dock" role="toolbar" aria-label="Quick actions">
+            <button type="button" onClick={() => fileRef.current?.click()}>
+              Photo
+            </button>
+            <button type="button" onClick={addPostmark}>
+              + Mark
+            </button>
+            <button type="button" onClick={undo} disabled={undoCount === 0}>
+              Undo
+            </button>
+            <button type="button" className="primary" onClick={downloadStamp}>
+              Stamp
+            </button>
+            <SheetTrigger>Controls</SheetTrigger>
+          </div>
+        </Sheet>
+
+        {/* the cut window moves with the arrow keys, so say where it is */}
+        <p className="sr-only" role="status" aria-live="polite">
+          {nudgeNote}
+        </p>
+
+        {toast && (
+          <div className={canvasClass("toast", toast.bad && "bad")} role="status">
+            {toast.text}
+          </div>
+        )}
+      </main>
+    </>
   );
 }

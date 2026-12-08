@@ -14,6 +14,7 @@ test("sanitizeLook rebuilds a default state from nothing", () => {
 
 test("sanitizeLook keeps a look the panel could have produced", () => {
   const look = {
+    ratio: 16 / 9,
     shape: 1.25,
     size: 0.31,
     perf: 9,

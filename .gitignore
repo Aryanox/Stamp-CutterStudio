@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.agents/
 .freebuff/
 *.log
 .DS_Store

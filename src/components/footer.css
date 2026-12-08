@@ -1,0 +1,242 @@
+/*
+ * Site footer. Every color comes from the studio's own theme tokens, so the
+ * Paper toggle in the header drives it exactly like the panels above.
+ * Only the postmark ink has no equivalent in the palette.
+ */
+:root {
+  --postmark: #cf86de;
+}
+
+:root[data-theme="paper"] {
+  --postmark: #8d2aa3;
+}
+
+/* the footer holds the bottom of a short page without touching .app's grid */
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.site-footer {
+  /* the footer is a sibling of .app, so it needs its own lift over the stars */
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 88rem;
+  margin-inline: auto;
+  margin-top: auto;
+  padding: 0 24px;
+  color: var(--ink);
+}
+
+/* the perforation under the page header, reused as the footer's rules */
+.site-footer__perf {
+  height: 8px;
+  background-image: radial-gradient(
+    circle at 4px 4px,
+    var(--hairline-strong) 1.6px,
+    transparent 1.9px
+  );
+  background-size: 12px 8px;
+  background-repeat: repeat-x;
+}
+
+.site-footer__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) auto;
+  gap: 40px clamp(24px, 4vw, 64px);
+  align-items: start;
+  padding: 56px 0 52px;
+}
+
+.site-footer__wordmark {
+  margin: 0 0 12px;
+  font:
+    400 40px/1 "Instrument Serif",
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.01em;
+}
+
+.site-footer__blurb {
+  margin: 0;
+  max-width: 30ch;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+/* icon links sit on the text's left edge but keep a 44px target */
+.site-footer__social {
+  display: flex;
+  gap: 4px;
+  margin: 14px 0 0 -10px;
+  padding: 0;
+  list-style: none;
+}
+
+.site-footer__social a {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--ink-2);
+  border-radius: var(--r-control);
+  transition:
+    color 150ms var(--ease),
+    background-color 150ms var(--ease);
+}
+
+.site-footer__social a:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+
+.site-footer__social svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.site-footer__col h2 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.site-footer__col ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.site-footer__link {
+  display: inline-block;
+  padding: 6px 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-decoration: none;
+  border-radius: 4px;
+  transition: color 150ms var(--ease);
+}
+
+.site-footer__link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* the one memorable thing: a cancellation postmark stamped with today's date */
+.site-footer__postmark {
+  justify-self: end;
+  margin-top: -6px;
+  color: var(--postmark);
+  transform: rotate(-7deg);
+}
+
+.site-footer__postmark svg {
+  display: block;
+  width: 250px;
+  height: auto;
+}
+
+.site-footer__postmark text {
+  font-family: inherit;
+}
+
+.site-footer__day {
+  font-family: "Instrument Serif", "Times New Roman", serif;
+  font-size: 32px;
+}
+
+.site-footer__base {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 0 max(28px, env(safe-area-inset-bottom, 0px));
+}
+
+.site-footer__base p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* the same shape as the header's Motion and Paper buttons */
+.site-footer__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  font:
+    500 14px "Plus Jakarta Sans",
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ease),
+    border-color 150ms var(--ease);
+}
+
+.site-footer__pill:hover {
+  background: var(--raised);
+  border-color: var(--hairline-strong);
+}
+
+.site-footer__pill svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (max-width: 900px) {
+  .site-footer__grid {
+    grid-template-columns: 1fr 1fr;
+    padding: 40px 0;
+  }
+
+  .site-footer__brand {
+    grid-column: 1 / -1;
+  }
+
+  .site-footer__postmark {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  /* 44px rows for fingers, without changing the desktop rhythm */
+  .site-footer__link {
+    padding: 12px 0;
+  }
+
+  .site-footer__pill {
+    min-height: 44px;
+  }
+
+  /* the fixed dock covers the last 60px, and it lives outside .app's padding */
+  .site-footer__base {
+    padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 560px) {
+  .site-footer__wordmark {
+    font-size: 34px;
+  }
+}

@@ -10,6 +10,7 @@ import {
   cutHandles,
   geometry,
   hitsPiece,
+  perfGrid,
   pieceBounds,
   postmarkLayout,
   sheetPlan,
@@ -20,6 +21,25 @@ const near = (actual, expected, tolerance = 0.001) =>
     Math.abs(actual - expected) <= tolerance,
     `expected ${actual} to be within ${tolerance} of ${expected}`,
   );
+
+test("perforations keep one pitch around the piece, with a hole on each corner", () => {
+  for (const shape of [0.2, 0.5, 0.75, 1, 1.3333, 5]) {
+    for (const perf of [3, 7, 14]) {
+      const g = geometry({ ...DEFAULT_STATE, shape, perf });
+      const { a, b, pitch } = perfGrid(g.sw, g.sh, g.r);
+
+      assert.ok(a >= 1 && b >= 1, "every edge carries at least one gap");
+      assert.ok(a % 1 === 0 && b % 1 === 0, "hole counts are whole numbers");
+      /* whole counts on both edges means the corners land on holes */
+      near((g.sw / a + g.sh / b) / 2, pitch, 1e-9);
+      /* the two edges share a pitch to well under a pixel */
+      assert.ok(
+        Math.abs(g.sw / a - g.sh / b) < 0.5,
+        `edge pitches differ by ${Math.abs(g.sw / a - g.sh / b)} px`,
+      );
+    }
+  }
+});
 
 test("clampUnit pins values to the 0..1 range", () => {
   assert.equal(clampUnit(-3), 0);

@@ -1,0 +1,40 @@
+.space-bg {
+  --dot-rgb: 255, 255, 255;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.045), transparent 58%),
+    radial-gradient(ellipse at 85% 70%, rgba(255, 255, 255, 0.02), transparent 42%);
+}
+
+.space-bg--light {
+  --dot-rgb: 24, 27, 24;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(24, 27, 24, 0.06), transparent 58%),
+    radial-gradient(ellipse at 85% 70%, rgba(24, 27, 24, 0.025), transparent 42%);
+}
+
+.space-bg__galaxy {
+  position: absolute;
+  inset: 0;
+}
+
+.space-bg__dots {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(1px 1px at 16px 24px, rgba(var(--dot-rgb), 0.72) 98%, transparent),
+    radial-gradient(1px 1px at 76px 94px, rgba(var(--dot-rgb), 0.5) 98%, transparent),
+    radial-gradient(1.5px 1.5px at 142px 48px, rgba(var(--dot-rgb), 0.58) 98%, transparent),
+    radial-gradient(1px 1px at 218px 128px, rgba(var(--dot-rgb), 0.62) 98%, transparent);
+  background-size: 260px 190px;
+}
+
+@media print {
+  .space-bg {
+    display: none;
+  }
+}

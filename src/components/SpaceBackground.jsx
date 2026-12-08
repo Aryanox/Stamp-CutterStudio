@@ -1,25 +1,7 @@
-import { useEffect, useState } from "react";
 import Galaxy from "./Galaxy.jsx";
 import "./space-background.css";
 
-function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReduced(mediaQuery.matches);
-    const onChange = (event) => setReduced(event.matches);
-    mediaQuery.addEventListener("change", onChange);
-    return () => mediaQuery.removeEventListener("change", onChange);
-  }, []);
-
-  return reduced;
-}
-
-export default function SpaceBackground({ animated = true, lightMode = false }) {
-  const reducedMotion = usePrefersReducedMotion();
-  const motionEnabled = animated && !reducedMotion;
-
+export default function SpaceBackground({ lightMode = false }) {
   return (
     <div className={`space-bg${lightMode ? " space-bg--light" : ""}`} aria-hidden="true">
       <Galaxy
@@ -29,10 +11,11 @@ export default function SpaceBackground({ animated = true, lightMode = false }) 
         flareIntensity={1}
         starSpeed={0.5}
         layers={4}
-        mouseRepulsion={motionEnabled}
-        clickWarp={motionEnabled}
-        disableAnimation={!motionEnabled}
-        intro={motionEnabled}
+        mouseInteraction={false}
+        mouseRepulsion={false}
+        clickWarp={false}
+        disableAnimation
+        intro={false}
         lightMode={lightMode}
         starColors={
           lightMode

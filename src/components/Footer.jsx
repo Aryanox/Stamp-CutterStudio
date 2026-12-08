@@ -11,7 +11,7 @@ const GUIDES = [
   { label: "Cutting a stamp", href: "#group-stamp" },
   { label: "Postmark styles", href: "#group-postmark" },
   { label: "Printing a sheet", href: "#group-export" },
-  { label: "Keyboard shortcuts", href: "#" },
+  { label: "Keyboard shortcuts", href: "#keyboard-shortcuts", action: "shortcuts" },
 ];
 
 const STUDIO = [
@@ -63,7 +63,7 @@ const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: r
 const monthYear = (date) =>
   `${date.toLocaleString("en", { month: "short" }).toUpperCase()} ${date.getFullYear()}`;
 
-export default function Footer() {
+export default function Footer({ onOpenShortcuts }) {
   const [today, setToday] = useState(() => new Date());
 
   /* a tab left open overnight should still show the right day */
@@ -96,6 +96,15 @@ export default function Footer() {
     });
   };
 
+  const onGuideClick = (event, link) => {
+    if (link.action === "shortcuts") {
+      event.preventDefault();
+      onOpenShortcuts?.();
+      return;
+    }
+    jumpToChapter(event);
+  };
+
   return (
     <footer className="site-footer">
       <div className="site-footer__perf" aria-hidden="true" />
@@ -122,7 +131,11 @@ export default function Footer() {
           <ul>
             {GUIDES.map((link) => (
               <li key={link.label}>
-                <a className="site-footer__link" href={link.href} onClick={jumpToChapter}>
+                <a
+                  className="site-footer__link"
+                  href={link.href}
+                  onClick={(event) => onGuideClick(event, link)}
+                >
                   {link.label}
                 </a>
               </li>

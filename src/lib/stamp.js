@@ -28,6 +28,13 @@ export const DEFAULT_TONE = { brightness: 100, contrast: 100, saturation: 100 };
 
 export const DEFAULT_PAPER_COLOR = "#120f17";
 
+export const DEFAULT_LABEL = {
+  value: "5",
+  country: "STUDIO",
+  show: false,
+  fontSize: 100,
+};
+
 export const DEFAULT_STATE = {
   layout: "cut",
   margin: DEFAULT_MARGIN,
@@ -42,6 +49,7 @@ export const DEFAULT_STATE = {
   cy: 0.5,
   frame: { ...DEFAULT_FRAME },
   tone: { ...DEFAULT_TONE },
+  label: { ...DEFAULT_LABEL },
   postmarks: [],
 };
 
@@ -504,6 +512,42 @@ function drawContainedPhoto(ctx, image, x, y, w, h, state) {
   ctx.restore();
 }
 
+function contrastingInk(color) {
+  const match = /^#?([\da-f]{3}|[\da-f]{6})$/i.exec(color || "");
+  if (!match) return "#fffdf7";
+  const hex =
+    match[1].length === 3 ? [...match[1]].map((digit) => digit + digit).join("") : match[1];
+  const channels = [0, 2, 4].map((index) => {
+    const channel = parseInt(hex.slice(index, index + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  const lightContrast = 1.05 / (luminance + 0.05);
+  const darkContrast = (luminance + 0.05) / 0.05;
+  return lightContrast >= darkContrast ? "#fffdf7" : "#201b16";
+}
+
+function drawStampLabel(ctx, label, paper, W, H, innerX, innerY, innerW, radius) {
+  if (!label?.show) return;
+  const scale = Math.min(1.6, Math.max(0.6, (label.fontSize ?? DEFAULT_LABEL.fontSize) / 100));
+  const safeInset = Math.max(radius * 1.5, W * 0.02);
+  const topSize = Math.max(12, Math.min(innerY * 0.6, W * 0.06 * scale));
+  const valueSize = Math.max(12, Math.min(innerY * 0.75, W * 0.12 * scale));
+  const bottomY = H - innerY / 2;
+
+  ctx.save();
+  ctx.fillStyle = contrastingInk(paper);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.font = `${topSize}px "Instrument Serif", Georgia, serif`;
+  ctx.fillText(label.country || "", innerX + innerW / 2, innerY / 2, innerW - safeInset * 2);
+
+  ctx.textAlign = "right";
+  ctx.font = `${valueSize}px "Instrument Serif", Georgia, serif`;
+  ctx.fillText(label.value || "", innerX + innerW - safeInset, bottomY, innerW - safeInset * 2);
+  ctx.restore();
+}
+
 /* ------------------------------------------------------------------ draw --- */
 
 /* corner grips for the cut window: preview only, never in an export */
@@ -808,6 +852,7 @@ function paintFramedStamp(ctx, state, image, { selectedId = null } = {}) {
 
   ctx.save();
   ctx.clip(outline, "evenodd");
+  drawStampLabel(ctx, state.label, state.paper, W, H, innerX, innerY, innerW, radius);
   for (const pm of state.postmarks || []) {
     drawPostmark(ctx, pm, W, H, { selected: selectedId === pm.id });
   }
@@ -1014,7 +1059,7 @@ export const PRINT_DPI = 300;
 export const SHEET_MARGIN_MM = 10;
 export const SHEET_GAP_MM = 6;
 
-const mmToPx = (mm) => (mm / 25.4) * PRINT_DPI;
+const mmToPx = (mm, dpi = PRINT_DPI) => (mm / 25.4) * dpi;
 
 /*
  * Lays the tiles out in millimetres so the sheet comes out at true size: a
@@ -1067,13 +1112,13 @@ export function sheetPlan({
 }
 
 /* corner crop marks, sitting in the gap outside each tile */
-function drawCutMarks(ctx, x, y, w, h, gap) {
-  const arm = Math.min(gap * 0.55, mmToPx(2.2));
-  const offset = Math.min(gap * 0.16, mmToPx(0.6));
+function drawCutMarks(ctx, x, y, w, h, gap, dpi) {
+  const arm = Math.min(gap * 0.55, mmToPx(2.2, dpi));
+  const offset = Math.min(gap * 0.16, mmToPx(0.6, dpi));
 
   ctx.save();
   ctx.strokeStyle = "rgba(20, 24, 23, 0.65)";
-  ctx.lineWidth = Math.max(1, mmToPx(0.12));
+  ctx.lineWidth = Math.max(1, mmToPx(0.12, dpi));
   ctx.beginPath();
   for (const [cx, cy, sx, sy] of [
     [x, y, 1, 1],
@@ -1090,57 +1135,80 @@ function drawCutMarks(ctx, x, y, w, h, gap) {
   ctx.restore();
 }
 
-export function renderSheet({ state, image, page = "a4", mm = 40, bleedMm = 0 }) {
+export function printSheetCells(rows, cols, pageSize, gap, margin) {
+  const rowCount = Math.max(1, Math.floor(rows));
+  const columnCount = Math.max(1, Math.floor(cols));
+  const cellW = (pageSize.width - margin * 2 - gap * (columnCount - 1)) / columnCount;
+  const cellH = (pageSize.height - margin * 2 - gap * (rowCount - 1)) / rowCount;
+  const gridW = cellW * columnCount + gap * (columnCount - 1);
+  const gridH = cellH * rowCount + gap * (rowCount - 1);
+  const x0 = (pageSize.width - gridW) / 2;
+  const y0 = (pageSize.height - gridH) / 2;
+
+  return Array.from({ length: rowCount * columnCount }, (_, index) => {
+    const row = Math.floor(index / columnCount);
+    const col = index % columnCount;
+    return {
+      x: x0 + col * (cellW + gap),
+      y: y0 + row * (cellH + gap),
+      width: cellW,
+      height: cellH,
+    };
+  });
+}
+
+export function renderSheet({
+  state,
+  image,
+  layout = "2x3",
+  gapMm = 6,
+  cutMarks = false,
+  dpi = PRINT_DPI,
+}) {
+  const layouts = {
+    "2x3": { rows: 3, cols: 2 },
+    "3x4": { rows: 4, cols: 3 },
+  };
+  const { rows, cols } = layouts[layout] || layouts["2x3"];
+  const pageW = Math.round(mmToPx(PAGE_SIZES.a4.mmW, dpi));
+  const pageH = Math.round(mmToPx(PAGE_SIZES.a4.mmH, dpi));
+  const gap = mmToPx(gapMm, dpi);
+  const margin = mmToPx(SHEET_MARGIN_MM, dpi);
+  const cells = printSheetCells(rows, cols, { width: pageW, height: pageH }, gap, margin);
   const stampSize = stampCanvasSize(state, image);
   const bounds =
     state.layout === "framed"
       ? { x: 0, y: 0, w: stampSize.W, h: stampSize.H }
       : pieceBounds(state, { includePostmarks: true });
-  const plan = sheetPlan({
-    page,
-    mm,
-    aspect: bounds.h / Math.max(1, bounds.w),
-  });
-  /* more bleed than half the gap would make neighbouring tiles overlap */
-  const bleed = Math.min(Math.max(0, bleedMm), SHEET_GAP_MM / 2);
-  const bleedPx = bleed ? mmToPx(bleed) : 0;
 
   const out = document.createElement("canvas");
-  out.width = plan.pageW;
-  out.height = plan.pageH;
+  out.width = pageW;
+  out.height = pageH;
   const ctx = out.getContext("2d");
+  if (!ctx) throw new Error("print-sheet-context-unavailable");
 
-  /* the page is plain white: the tiles carry their own paper tint */
+  /* The page is white so transparent areas in the stamp stay printable. */
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, out.width, out.height);
 
+  const scale = Math.min(cells[0].width / bounds.w, cells[0].height / bounds.h);
   const tile = renderExportCanvas({
     state: { ...state, bg: "clear" },
     image,
     kind: "stamp",
     trim: true,
-    scale: plan.tileW / Math.max(1, bounds.w),
-    bleedPx,
+    scale,
   });
 
-  const stepX = plan.tileW + plan.gapPx;
-  const stepY = plan.tileH + plan.gapPx;
-
-  for (let row = 0; row < plan.rows; row++) {
-    for (let col = 0; col < plan.cols; col++) {
-      const x = plan.x0 + col * stepX;
-      const y = plan.y0 + row * stepY;
-      /* the tile is drawn larger than the trim box so the bleed shows past it */
-      ctx.drawImage(
-        tile,
-        x - bleedPx,
-        y - bleedPx,
-        plan.tileW + bleedPx * 2,
-        plan.tileH + bleedPx * 2,
-      );
-      drawCutMarks(ctx, x, y, plan.tileW, plan.tileH, plan.gapPx);
-    }
+  for (const cell of cells) {
+    const x = cell.x + (cell.width - tile.width) / 2;
+    const y = cell.y + (cell.height - tile.height) / 2;
+    ctx.drawImage(tile, x, y);
+    if (cutMarks) drawCutMarks(ctx, x, y, tile.width, tile.height, gap, dpi);
   }
 
-  return { canvas: out, plan: { ...plan, bleedMm: +bleed.toFixed(1) } };
+  return {
+    canvas: out,
+    plan: { dpi, rows, cols, count: cells.length, gapMm, page: "a4", label: "A4" },
+  };
 }

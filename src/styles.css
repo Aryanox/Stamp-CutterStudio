@@ -131,6 +131,23 @@ a[href]:focus-visible {
   padding: 24px 24px 32px;
 }
 
+.drop-zone {
+  position: absolute;
+  inset: 12px;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  border: 2px dashed var(--acc);
+  border-radius: var(--r-panel);
+  background: var(--acc-soft);
+  color: var(--ink);
+  font-size: clamp(1.1rem, 3vw, 1.5rem);
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
 header {
   grid-column: 1 / -1;
   position: relative;
@@ -251,11 +268,6 @@ canvas:focus-visible {
 
 canvas.chk {
   background: repeating-conic-gradient(#221f1c 0 25%, #1a1816 0 50%) 0 0/20px 20px;
-}
-
-canvas.over {
-  outline: 2px dashed var(--acc);
-  outline-offset: 4px;
 }
 
 .panel {
@@ -756,6 +768,92 @@ select.text-input option {
   color: var(--danger);
 }
 
+.shortcut-hint {
+  margin: 0;
+  color: var(--mute);
+  font-size: 0.75rem;
+}
+
+.shortcuts-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.shortcuts-dialog {
+  width: min(100%, 38rem);
+  max-height: min(84vh, 48rem);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-panel);
+  background: var(--panel-bg);
+  color: var(--ink);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.4);
+}
+
+.shortcuts-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.shortcuts-dialog__head h2 {
+  margin: 0;
+  font:
+    400 1.5rem/1.1 "Instrument Serif",
+    Georgia,
+    serif;
+}
+
+.shortcuts-dialog__head .icon-btn {
+  flex: none;
+}
+
+.shortcuts-dialog__head .icon-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.shortcuts-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.shortcuts-table th,
+.shortcuts-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 0.8125rem;
+}
+
+.shortcuts-table thead th {
+  color: var(--mute);
+  font-weight: 500;
+}
+
+.shortcuts-table tbody th {
+  width: 52%;
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.shortcuts-table td {
+  color: var(--ink-2);
+}
+
 /* undo / redo live in the header so they are reachable without opening a group */
 .head-actions {
   display: flex;
@@ -1196,6 +1294,12 @@ select.text-input option {
     gap: 4px;
     padding-right: 8px;
     padding-left: 8px;
+  }
+}
+
+@media (pointer: coarse) {
+  .shortcut-hint {
+    display: none;
   }
 }
 

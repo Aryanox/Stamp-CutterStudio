@@ -14,6 +14,7 @@ import {
   perfGrid,
   pieceBounds,
   postmarkLayout,
+  printSheetCells,
   sheetPlan,
 } from "../src/lib/stamp.js";
 
@@ -163,6 +164,36 @@ test("sheetPlan reports when it had to shrink the tiles", () => {
   const tight = sheetPlan({ page: "a4", mm: 90, aspect: 4 });
   assert.equal(tight.clamped, true);
   assert.ok(tight.tileMm < 90);
+});
+
+test("printSheetCells fits a fixed grid inside the page without overlaps", () => {
+  const pageSize = { width: 800, height: 1000 };
+  const gap = 20;
+  const margin = 30;
+  for (const [rows, cols, count] of [
+    [3, 2, 6],
+    [4, 3, 12],
+  ]) {
+    const cells = printSheetCells(rows, cols, pageSize, gap, margin);
+    assert.equal(cells.length, count);
+    cells.forEach((cell) => {
+      assert.ok(cell.x >= margin - 0.001 && cell.y >= margin - 0.001);
+      assert.ok(cell.x + cell.width <= pageSize.width - margin + 0.001);
+      assert.ok(cell.y + cell.height <= pageSize.height - margin + 0.001);
+    });
+    for (let i = 0; i < cells.length; i++) {
+      for (let j = i + 1; j < cells.length; j++) {
+        const a = cells[i];
+        const b = cells[j];
+        const separate =
+          a.x + a.width <= b.x ||
+          b.x + b.width <= a.x ||
+          a.y + a.height <= b.y ||
+          b.y + b.height <= a.y;
+        assert.equal(separate, true, "cells do not overlap");
+      }
+    }
+  }
 });
 
 test("hitsPiece only accepts presses inside the cut window", () => {

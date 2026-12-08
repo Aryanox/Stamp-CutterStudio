@@ -27,6 +27,7 @@ test("sanitizeLook keeps a look the panel could have produced", () => {
     cy: 0.8,
     frame: { zoom: 2.1, rotate: 4, flipX: true },
     tone: { brightness: 120, contrast: 88, saturation: 160 },
+    label: { ...DEFAULT_STATE.label },
     postmarks: [],
   };
   assert.deepEqual(sanitizeLook(look), look);
@@ -36,6 +37,20 @@ test("sanitizeLook defaults fields missing from an older look", () => {
   const look = sanitizeLook({ size: 0.55 });
   assert.equal(look.layout, "cut");
   assert.equal(look.margin, DEFAULT_STATE.margin);
+  assert.deepEqual(look.label, DEFAULT_STATE.label);
+});
+
+test("sanitizeLook truncates denomination text and rejects non-boolean visibility", () => {
+  const look = sanitizeLook({
+    label: {
+      value: "123456789012345",
+      country: "COUNTRY NAME TOO LONG",
+      show: "true",
+    },
+  });
+  assert.equal(look.label.value, "123456789012");
+  assert.equal(look.label.country, "COUNTRY NAME");
+  assert.equal(look.label.show, false);
 });
 
 test("sanitizeLook clamps numbers a look could not have produced", () => {

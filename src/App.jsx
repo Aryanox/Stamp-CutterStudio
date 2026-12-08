@@ -11,12 +11,14 @@ import {
 } from "./components/Sheet.jsx";
 import {
   DEFAULT_FRAME,
+  DEFAULT_LABEL,
   DEFAULT_PAPER_COLOR,
   DEFAULT_RATIO,
   DEFAULT_STATE,
   DEFAULT_TONE,
   MAX_RATIO,
   MIN_RATIO,
+  PRINT_DPI,
   POSTMARK_DEFAULTS,
   clampUnit,
   createSampleImage,
@@ -31,7 +33,6 @@ import {
   renderSheet,
   renderStamp,
   stampCanvasSize,
-  sheetPlan,
 } from "./lib/stamp.js";
 import { decodeLook, encodeLook, sanitizeLook } from "./lib/look.js";
 import { loadPhoto, savePhoto } from "./lib/photoStore.js";
@@ -116,12 +117,15 @@ const EXPORT_DEFAULTS = {
   pairGap: 0,
   pierce: false,
 };
-const SHEET_DEFAULTS = { page: "a4", mm: 40, bleed: 0 };
+const SHEET_DEFAULTS = { layout: "2x3", gapMm: 6, cutMarks: false };
 
 const makeId = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `id-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+
+const dateStamp = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 const canvasClass = (...extra) => extra.filter(Boolean).join(" ") || undefined;
 
@@ -280,7 +284,7 @@ function hydrate(saved) {
   };
 }
 
-export default function App() {
+export default function App({ onOpenShortcuts, shortcutsOpen }) {
   const boot = useRef(null);
   if (!boot.current) {
     const shared = readSharedLook();
@@ -319,10 +323,12 @@ export default function App() {
   const [undoCount, setUndoCount] = useState(0);
   const [redoCount, setRedoCount] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetPreparing, setSheetPreparing] = useState(false);
   const [theme, setTheme] = useState(() => loadTheme());
   const [openGroups, setOpenGroups] = useState({
     photo: true,
     postmark: true,
+    label: true,
     stamp: false,
     export: true,
     presets: false,
@@ -333,6 +339,9 @@ export default function App() {
   const photoRef = useRef(null);
   const stampRef = useRef(null);
   const fileRef = useRef(null);
+  const printSheetButtonRef = useRef(null);
+  const sheetBusyRef = useRef(false);
+  const keyboardActionsRef = useRef(null);
   const dragRef = useRef(null);
   const stampRefState = useRef(stamp);
   const ratioRef = useRef(ratio);
@@ -470,6 +479,10 @@ export default function App() {
       state.tone?.brightness,
       state.tone?.contrast,
       state.tone?.saturation,
+      state.label?.show,
+      state.label?.country,
+      state.label?.value,
+      state.label?.fontSize,
       selectedPostmark,
     ].join("|");
 
@@ -772,92 +785,85 @@ export default function App() {
       coalesce: true,
     });
 
+  const setLabel = (patch) =>
+    commit(
+      (prev) => ({
+        ...prev,
+        label: { ...DEFAULT_LABEL, ...prev.label, ...patch },
+      }),
+      { coalesce: true },
+    );
+
   const resetAll = () => {
     commit(() => DEFAULT_STATE);
     setSelectedPostmark(null);
   };
 
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const tag = (event.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select") return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-      } else if (key === "y") {
-        event.preventDefault();
-        redo();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [undo, redo]);
-
   /* ---------------------------------------------------------------- photo -- */
 
-  const notifyUpload = (text, bad = false) => {
-    if (text) showToast(text, bad);
-  };
+  const notifyUpload = useCallback(
+    (text, bad = false) => {
+      if (text) showToast(text, bad);
+    },
+    [showToast],
+  );
 
-  const loadFile = useCallback((file) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      notifyUpload(
-        `“${file.name}” isn’t an image the browser can open. Try JPEG, PNG or WebP.`,
-        true,
-      );
-      return;
-    }
+  const loadFile = useCallback(
+    (file) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        notifyUpload("That file isn't an image", true);
+        return;
+      }
 
-    const heavy = file.size > 25 * 1024 * 1024;
+      const heavy = file.size > 25 * 1024 * 1024;
 
-    /* formats createImageBitmap refuses still have a chance through <img> */
-    const fallback = () => {
-      const reader = new FileReader();
-      reader.onerror = () =>
-        notifyUpload("That file couldn’t be read. Try uploading it again.", true);
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          applyImage({ el: img, name: file.name, file });
-          savePhoto(file, file.name);
-          notifyUpload("Photo loaded — drag the preview to frame the cutout.");
+      /* formats createImageBitmap refuses still have a chance through <img> */
+      const fallback = () => {
+        const reader = new FileReader();
+        reader.onerror = () =>
+          notifyUpload("That file couldn’t be read. Try uploading it again.", true);
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            applyImage({ el: img, name: file.name, file });
+            savePhoto(file, file.name);
+            notifyUpload("Photo loaded — drag the preview to frame the cutout.");
+          };
+          img.onerror = () =>
+            notifyUpload(
+              "That image couldn’t be decoded. HEIC and RAW files need converting to JPEG or PNG first.",
+              true,
+            );
+          img.src = reader.result;
         };
-        img.onerror = () =>
-          notifyUpload(
-            "That image couldn’t be decoded. HEIC and RAW files need converting to JPEG or PNG first.",
-            true,
-          );
-        img.src = reader.result;
+        reader.readAsDataURL(file);
       };
-      reader.readAsDataURL(file);
-    };
 
-    preparePhoto(file)
-      .then((prepared) => {
-        if (!prepared) {
-          fallback();
-          return;
-        }
-        applyImage({
-          el: prepared.el,
-          name: file.name,
-          file: prepared.file,
-          sourceWidth: prepared.sourceWidth,
-          sourceHeight: prepared.sourceHeight,
-        });
-        savePhoto(prepared.blob, file.name);
-        notifyUpload(
-          heavy
-            ? "Photo loaded and scaled down — dragging stays smooth."
-            : "Photo loaded — drag the preview to frame the cutout.",
-        );
-      })
-      .catch(fallback);
-  }, []);
+      preparePhoto(file)
+        .then((prepared) => {
+          if (!prepared) {
+            fallback();
+            return;
+          }
+          applyImage({
+            el: prepared.el,
+            name: file.name,
+            file: prepared.file,
+            sourceWidth: prepared.sourceWidth,
+            sourceHeight: prepared.sourceHeight,
+          });
+          savePhoto(prepared.blob, file.name);
+          notifyUpload(
+            heavy
+              ? "Photo loaded and scaled down — dragging stays smooth."
+              : "Photo loaded — drag the preview to frame the cutout.",
+          );
+        })
+        .catch(fallback);
+    },
+    [applyImage, notifyUpload],
+  );
 
   /*
    * A screenshot is usually already on the clipboard, so pasting it skips the
@@ -866,9 +872,14 @@ export default function App() {
    */
   useEffect(() => {
     const onPaste = (event) => {
-      const file = Array.from(event.clipboardData?.files || []).find((item) =>
+      const clipboard = event.clipboardData;
+      const fromFiles = Array.from(clipboard?.files || []).find((item) =>
         item.type.startsWith("image/"),
       );
+      const fromItems = Array.from(clipboard?.items || [])
+        .find((item) => item.kind === "file" && item.type.startsWith("image/"))
+        ?.getAsFile();
+      const file = fromFiles || fromItems;
       if (!file) return;
       event.preventDefault();
       loadFile(file);
@@ -1240,7 +1251,7 @@ export default function App() {
   /* --------------------------------------------------------------- layout -- */
 
   const nudgeCut = (event) => {
-    const step = event.shiftKey ? 0.02 : 0.005;
+    const step = event.shiftKey ? 0.05 : 0.01;
     const delta = {
       ArrowLeft: [-step, 0],
       ArrowRight: [step, 0],
@@ -1258,7 +1269,7 @@ export default function App() {
 
   const nudgePostmark = (event) => {
     if (!selectedPostmark) return;
-    const step = event.shiftKey ? 0.02 : 0.006;
+    const step = event.shiftKey ? 0.05 : 0.01;
     const delta = {
       ArrowLeft: [-step, 0],
       ArrowRight: [step, 0],
@@ -1311,13 +1322,6 @@ export default function App() {
       }, "image/png");
     });
 
-  const saveCanvas = async (canvas, filename) => {
-    const blob = await canvasPng(canvas);
-    if (!blob) return false;
-    saveBlob(blob, filename);
-    return true;
-  };
-
   const frameShape = frameSize(stamp);
   const stampCanvasShape = stampCanvasSize(stamp, image.el);
   const exportStampShape = stampCanvasSize(stamp, {
@@ -1328,11 +1332,7 @@ export default function App() {
     stamp.layout === "framed"
       ? { x: 0, y: 0, w: exportStampShape.W, h: exportStampShape.H }
       : pieceBounds(stamp, { includePostmarks: true });
-  const sheetPlanNow = sheetPlan({
-    page: sheetOpts.page,
-    mm: sheetOpts.mm,
-    aspect: trimBounds.h / Math.max(1, trimBounds.w),
-  });
+  const sheetCount = sheetOpts.layout === "3x4" ? 12 : 6;
   /* the loaded photo's own shape, offered as a one-click frame ratio */
   const photoW = image.el?.naturalWidth || image.el?.width || 0;
   const photoH = image.el?.naturalHeight || image.el?.height || 0;
@@ -1452,7 +1452,7 @@ export default function App() {
   const halfSizeNote = "Saved at half size — the full-size PNG was too big for this browser.";
 
   const downloadStamp = async () => {
-    const { ok, halved } = await saveBuilt("stamp", `${baseName()}-stamp.png`);
+    const { ok, halved } = await saveBuilt("stamp", `stamp-${dateStamp()}.png`);
     if (!ok) return;
     showToast(halved ? halfSizeNote : `Saved ${exportSides.w} × ${exportSides.h} px PNG.`);
   };
@@ -1483,20 +1483,143 @@ export default function App() {
   };
 
   const downloadSheet = async () => {
-    const { canvas, plan } = renderSheet({
-      state: stamp,
-      image: await exportImage(),
-      page: sheetOpts.page,
-      mm: sheetOpts.mm,
-      bleedMm: sheetOpts.bleed,
-    });
-    const saved = await saveCanvas(canvas, `${baseName()}-sheet-${plan.page}.png`);
-    if (saved) {
-      showToast(
-        `Saved ${plan.label} sheet — ${plan.cols} × ${plan.rows} tiles at ${plan.tileMm} mm, ${plan.dpi} dpi.`,
-      );
+    if (sheetBusyRef.current) return;
+    sheetBusyRef.current = true;
+    setSheetPreparing(true);
+    let canvas = null;
+    const filename = `stamp-sheet-${dateStamp()}.png`;
+
+    const renderAndSave = async (dpi) => {
+      const result = renderSheet({
+        state: stamp,
+        image: await exportImage(),
+        layout: sheetOpts.layout,
+        gapMm: sheetOpts.gapMm,
+        cutMarks: sheetOpts.cutMarks,
+        dpi,
+      });
+      canvas = result.canvas;
+      const blob = await canvasPng(canvas, { quiet: true });
+      if (!blob) throw new Error("print-sheet-encoding-failed");
+      saveBlob(blob, filename);
+      canvas = null;
+    };
+
+    try {
+      try {
+        await renderAndSave(PRINT_DPI);
+        showToast("Saved A4 print sheet at 300 DPI.");
+      } catch {
+        if (canvas) {
+          canvas.width = 1;
+          canvas.height = 1;
+          canvas = null;
+        }
+        await renderAndSave(150);
+        showToast("Full-resolution rendering failed; saved the sheet at 150 DPI.");
+      }
+    } catch {
+      if (canvas) {
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+      showToast("The print sheet could not be rendered, even at 150 DPI.", true);
+    } finally {
+      sheetBusyRef.current = false;
+      setSheetPreparing(false);
     }
   };
+
+  const openPrintSheet = () => {
+    setOpenGroups((groups) => ({ ...groups, export: true }));
+    if (window.matchMedia("(max-width: 900px)").matches) setSheetOpen(true);
+    window.requestAnimationFrame(() => {
+      printSheetButtonRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      printSheetButtonRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  keyboardActionsRef.current = {
+    commit,
+    downloadStamp,
+    onOpenShortcuts,
+    openPrintSheet,
+    redo,
+    shortcutsOpen,
+    stamp,
+    undo,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      const actions = keyboardActionsRef.current;
+      if (actions.shortcutsOpen) return;
+      const target = event.target;
+      const tag = target?.tagName?.toLowerCase();
+      const key = event.key.toLowerCase();
+      const isRange = tag === "input" && target.type === "range";
+      const isEditable =
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target?.isContentEditable === true;
+
+      if (event.ctrlKey || event.metaKey) {
+        if (isEditable && !(isRange && key === "z" && !event.shiftKey)) return;
+        if (key === "z") {
+          event.preventDefault();
+          if (event.shiftKey) actions.redo();
+          else actions.undo();
+        } else if (key === "y") {
+          event.preventDefault();
+          actions.redo();
+        }
+        return;
+      }
+      if (isEditable) return;
+
+      if (key.startsWith("arrow") && tag === "canvas") return;
+      if (key.startsWith("arrow") && actions.stamp.layout === "cut") {
+        event.preventDefault();
+        const step = event.shiftKey ? 0.05 : 0.01;
+        const delta = {
+          arrowleft: [-step, 0],
+          arrowright: [step, 0],
+          arrowup: [0, -step],
+          arrowdown: [0, step],
+        }[key];
+        actions.commit(
+          (prev) => ({
+            ...prev,
+            cx: clampUnit(prev.cx + delta[0]),
+            cy: clampUnit(prev.cy + delta[1]),
+          }),
+          { coalesce: true },
+        );
+      } else if (key === "[" || key === "]") {
+        if (actions.stamp.layout !== "cut") return;
+        event.preventDefault();
+        actions.commit(
+          {
+            rotation: Math.max(-45, Math.min(45, actions.stamp.rotation + (key === "]" ? 1 : -1))),
+          },
+          { coalesce: true },
+        );
+      } else if (key === "e") {
+        event.preventDefault();
+        actions.downloadStamp();
+      } else if (key === "p") {
+        event.preventDefault();
+        actions.openPrintSheet();
+      } else if (event.key === "?") {
+        event.preventDefault();
+        actions.onOpenShortcuts?.();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const copyImage = async (kind, label) => {
     try {
@@ -1606,15 +1729,28 @@ export default function App() {
   /* ------------------------------------------------------------------ ui -- */
 
   const dropHandlers = {
-    onDragOver: (event) => {
+    onDragEnter: (event) => {
+      if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
       event.preventDefault();
       setDragActive(true);
     },
-    onDragLeave: () => setDragActive(false),
+    onDragOver: (event) => {
+      if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setDragActive(true);
+    },
+    onDragLeave: (event) => {
+      if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget)) {
+        setDragActive(false);
+      }
+    },
     onDrop: (event) => {
+      if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
       event.preventDefault();
       setDragActive(false);
-      loadFile(event.dataTransfer.files[0]);
+      const files = Array.from(event.dataTransfer.files || []);
+      loadFile(files.find((file) => file.type.startsWith("image/")) || files[0]);
     },
   };
 
@@ -1964,6 +2100,61 @@ export default function App() {
         )}
       </Group>
 
+      {stamp.layout === "framed" && (
+        <Group
+          id="label"
+          title="Label"
+          open={openGroups.label}
+          onToggle={() => toggleGroup("label")}
+        >
+          <button
+            className="btn ghost mini"
+            type="button"
+            aria-pressed={stamp.label.show}
+            onClick={() => setLabel({ show: !stamp.label.show })}
+          >
+            {stamp.label.show ? "Hide label" : "Show label"}
+          </button>
+          <div className="field-grid">
+            <label className="field">
+              <span className="lab">Country</span>
+              <input
+                className="text-input"
+                type="text"
+                maxLength={12}
+                value={stamp.label.country}
+                onChange={(event) => setLabel({ country: event.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span className="lab">Value</span>
+              <input
+                className="text-input"
+                type="text"
+                maxLength={12}
+                value={stamp.label.value}
+                onChange={(event) => setLabel({ value: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="grp">
+            <label className="lab" htmlFor="label-font-size">
+              Font size <span>{stamp.label.fontSize}%</span>
+            </label>
+            <input
+              id="label-font-size"
+              type="range"
+              min="60"
+              max="160"
+              step="5"
+              value={stamp.label.fontSize}
+              aria-valuetext={`${stamp.label.fontSize} percent`}
+              onChange={(event) => setLabel({ fontSize: Number(event.target.value) })}
+            />
+          </div>
+        </Group>
+      )}
+
       <Group id="stamp" title="Stamp" open={openGroups.stamp} onToggle={() => toggleGroup("stamp")}>
         {stamp.layout === "cut" && (
           <>
@@ -2196,7 +2387,7 @@ export default function App() {
       <Group
         id="export"
         title="Output"
-        meta={`${sheetPlanNow.count} tiles`}
+        meta={`${sheetCount} stamps`}
         open={openGroups.export}
         onToggle={() => toggleGroup("export")}
       >
@@ -2397,64 +2588,58 @@ export default function App() {
             Copy
           </button>
         </div>
-        <span className="lab">Print sheet</span>
-        <div className="seg" role="group" aria-label="Sheet page size">
+        <span className="lab">Print sheet · A4 portrait</span>
+        <div className="seg" role="group" aria-label="Print sheet layout">
           <button
             type="button"
-            aria-pressed={sheetOpts.page === "a4"}
-            onClick={() => setSheetOpts((opts) => ({ ...opts, page: "a4" }))}
+            aria-pressed={sheetOpts.layout === "2x3"}
+            onClick={() => setSheetOpts((opts) => ({ ...opts, layout: "2x3" }))}
           >
-            A4
+            2 × 3 · 6
           </button>
           <button
             type="button"
-            aria-pressed={sheetOpts.page === "letter"}
-            onClick={() => setSheetOpts((opts) => ({ ...opts, page: "letter" }))}
+            aria-pressed={sheetOpts.layout === "3x4"}
+            onClick={() => setSheetOpts((opts) => ({ ...opts, layout: "3x4" }))}
           >
-            Letter
+            3 × 4 · 12
           </button>
         </div>
 
-        <label className="lab" htmlFor="sheetMm">
-          Tile width <span>{sheetPlanNow.tileMm} mm</span>
+        <label className="lab" htmlFor="sheet-gap">
+          Gap <span>{sheetOpts.gapMm} mm</span>
         </label>
         <input
-          id="sheetMm"
+          id="sheet-gap"
           type="range"
-          min="20"
-          max="90"
+          min="2"
+          max="10"
           step="1"
-          value={sheetOpts.mm}
-          aria-valuetext={`${sheetPlanNow.tileMm} millimetres`}
+          value={sheetOpts.gapMm}
+          aria-valuetext={`${sheetOpts.gapMm} millimetres`}
           onChange={(event) =>
-            setSheetOpts((opts) => ({ ...opts, mm: Number(event.target.value) }))
+            setSheetOpts((opts) => ({ ...opts, gapMm: Number(event.target.value) }))
           }
         />
 
-        <label className="lab" htmlFor="sheetBleed">
-          Bleed <span>{sheetOpts.bleed} mm</span>
-        </label>
-        <input
-          id="sheetBleed"
-          type="range"
-          min="0"
-          max="3"
-          step="0.5"
-          value={sheetOpts.bleed}
-          aria-valuetext={`${sheetOpts.bleed} millimetres of bleed`}
-          onChange={(event) =>
-            setSheetOpts((opts) => ({ ...opts, bleed: Number(event.target.value) }))
-          }
-        />
+        <button
+          className="btn ghost mini"
+          type="button"
+          aria-pressed={sheetOpts.cutMarks}
+          onClick={() => setSheetOpts((opts) => ({ ...opts, cutMarks: !opts.cutMarks }))}
+        >
+          Cut marks: {sheetOpts.cutMarks ? "On" : "Off"}
+        </button>
 
-        {sheetPlanNow.clamped && (
-          <p className="hint warn">
-            Tiles shrink to {sheetPlanNow.tileMm} mm so the grid fits the page.
-          </p>
-        )}
-
-        <button className="btn ghost" type="button" onClick={downloadSheet}>
-          Download print sheet
+        <button
+          ref={printSheetButtonRef}
+          className="btn ghost"
+          type="button"
+          disabled={sheetPreparing}
+          aria-busy={sheetPreparing}
+          onClick={downloadSheet}
+        >
+          {sheetPreparing ? "Preparing sheet..." : "Download print sheet"}
         </button>
       </Group>
 
@@ -2556,6 +2741,7 @@ export default function App() {
         <button className="btn ghost mini" type="button" onClick={shareLook}>
           Copy share link
         </button>
+        <p className="shortcut-hint">Press ? for keyboard shortcuts</p>
       </Group>
 
       <SheetFooter>
@@ -2568,8 +2754,13 @@ export default function App() {
 
   return (
     <>
-      <main className="app">
+      <main className="app" {...dropHandlers}>
         <SpaceBackground lightMode={theme === "paper"} />
+        {dragActive && (
+          <div className="drop-zone" aria-hidden="true">
+            Drop a photo to make a stamp
+          </div>
+        )}
         <header>
           <div className="title-wrap">
             <h1>
@@ -2672,13 +2863,12 @@ export default function App() {
                     ? "Framed stamp preview. Drag a postmark to move it or use the arrow keys."
                     : "Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
                 }
-                className={canvasClass(stamp.bg === "clear" && "chk", dragActive && "over")}
+                className={canvasClass(stamp.bg === "clear" && "chk")}
                 onPointerDown={onStampPointerDown}
                 onPointerMove={onStampPointerMove}
                 onPointerUp={endPointer}
                 onPointerCancel={endPointer}
                 onKeyDown={nudgePostmark}
-                {...dropHandlers}
               />
             </div>
             <figcaption>
@@ -2695,14 +2885,12 @@ export default function App() {
                   height={frameShape.H}
                   tabIndex={0}
                   aria-label="Photo with cutout preview. Drag the cut window to move it, pinch to zoom and straighten, or use the arrow keys."
-                  className={canvasClass(dragActive && "over")}
                   style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
                   onPointerDown={onPhotoPointerDown}
                   onPointerMove={onPhotoPointerMove}
                   onPointerUp={endPointer}
                   onPointerCancel={endPointer}
                   onKeyDown={nudgeCut}
-                  {...dropHandlers}
                 />
               </div>
               <figcaption>Photo with stamp hole</figcaption>
@@ -2733,7 +2921,11 @@ export default function App() {
         </p>
 
         {toast && (
-          <div className={canvasClass("toast", toast.bad && "bad")} role="status">
+          <div
+            className={canvasClass("toast", toast.bad && "bad")}
+            role="status"
+            aria-live="polite"
+          >
             {toast.text}
           </div>
         )}

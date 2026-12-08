@@ -13,6 +13,7 @@
 
 import {
   DEFAULT_FRAME,
+  DEFAULT_LABEL,
   DEFAULT_STATE,
   DEFAULT_TONE,
   MAX_MARGIN,
@@ -62,6 +63,7 @@ export function sanitizeLook(saved) {
   const look = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
   const frame = look.frame && typeof look.frame === "object" ? look.frame : {};
   const tone = look.tone && typeof look.tone === "object" ? look.tone : {};
+  const label = look.label && typeof look.label === "object" ? look.label : {};
   return {
     layout: look.layout === "framed" ? "framed" : "cut",
     margin: num(look.margin, DEFAULT_STATE.margin, MIN_MARGIN, MAX_MARGIN),
@@ -83,6 +85,12 @@ export function sanitizeLook(saved) {
       brightness: num(tone.brightness, DEFAULT_TONE.brightness, 50, 150),
       contrast: num(tone.contrast, DEFAULT_TONE.contrast, 50, 150),
       saturation: num(tone.saturation, DEFAULT_TONE.saturation, 0, 200),
+    },
+    label: {
+      value: text(label.value, DEFAULT_LABEL.value).slice(0, 12),
+      country: text(label.country, DEFAULT_LABEL.country).slice(0, 12),
+      show: label.show === true,
+      fontSize: num(label.fontSize, DEFAULT_LABEL.fontSize, 60, 160),
     },
     postmarks: Array.isArray(look.postmarks)
       ? look.postmarks.slice(0, MAX_POSTMARKS).map(sanitizePostmark)

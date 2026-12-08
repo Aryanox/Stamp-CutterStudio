@@ -14,6 +14,7 @@ import {
 const state = (cx) => ({ cx });
 
 test("describeChange names the fields that moved", () => {
+  assert.equal(describeChange({ label: {} }, { label: { show: true } }), "Stamp label");
   assert.equal(
     describeChange({ layout: "cut", margin: 0.1 }, { layout: "framed", margin: 0.15 }),
     "Layout + Stamp margin",

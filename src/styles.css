@@ -166,7 +166,7 @@ header::after {
 
 .brand-logo {
   display: block;
-  width: min(100%, 200px);
+  width: min(100%, 160px);
   height: auto;
 }
 
@@ -175,6 +175,22 @@ header::after {
   grid-template-columns: 1fr 1fr;
   gap: 24px;
   align-items: start;
+}
+
+.stage--framed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stage-stamp--framed {
+  width: min(100%, 42rem);
+  justify-self: center;
+}
+
+.stage-stamp--framed canvas {
+  width: auto !important;
+  max-width: 100% !important;
+  max-height: 76vh !important;
+  max-height: 76svh !important;
 }
 
 figure {
@@ -313,6 +329,16 @@ canvas.over {
   transition:
     background-color 140ms var(--ease),
     color 140ms var(--ease);
+}
+
+.layout-control .seg button {
+  min-height: 44px;
+  padding-inline: 5px;
+  line-height: 1.25;
+}
+
+.margin-control input[type="range"] {
+  height: 44px;
 }
 
 .seg button:hover:not([disabled]) {
@@ -1152,9 +1178,24 @@ select.text-input option {
   }
 
   header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .brand-logo {
+    width: min(100%, 120px);
+  }
+
+  .head-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .theme-toggle {
+    gap: 4px;
+    padding-right: 8px;
+    padding-left: 8px;
   }
 }
 

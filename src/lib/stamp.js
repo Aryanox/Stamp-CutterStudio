@@ -9,6 +9,9 @@ export const CANVAS_H = 1350;
 export const DEFAULT_RATIO = CANVAS_W / CANVAS_H;
 export const MIN_RATIO = 0.4;
 export const MAX_RATIO = 2.6;
+export const MIN_MARGIN = 0.06;
+export const MAX_MARGIN = 0.2;
+export const DEFAULT_MARGIN = 0.12;
 
 export function frameSize(state) {
   const wanted = Number(state?.ratio);
@@ -26,6 +29,8 @@ export const DEFAULT_TONE = { brightness: 100, contrast: 100, saturation: 100 };
 export const DEFAULT_PAPER_COLOR = "#120f17";
 
 export const DEFAULT_STATE = {
+  layout: "cut",
+  margin: DEFAULT_MARGIN,
   ratio: DEFAULT_RATIO,
   shape: 0.75,
   size: 0.42,
@@ -39,6 +44,29 @@ export const DEFAULT_STATE = {
   tone: { ...DEFAULT_TONE },
   postmarks: [],
 };
+
+export function framedStampSize(state, image) {
+  const imageWidth = image?.naturalWidth || image?.width || frameSize(state).W;
+  const imageHeight = image?.naturalHeight || image?.height || frameSize(state).H;
+  const margin = Math.min(MAX_MARGIN, Math.max(MIN_MARGIN, state.margin ?? DEFAULT_MARGIN));
+  const W = Math.max(1, Math.round(imageWidth / (1 - 2 * margin)));
+  const marginPx = (W - imageWidth) / 2;
+  const H = Math.max(1, Math.round(imageHeight + marginPx * 2));
+
+  return {
+    W,
+    H,
+    innerX: marginPx,
+    innerY: marginPx,
+    innerW: imageWidth,
+    innerH: imageHeight,
+    marginPx,
+  };
+}
+
+export function stampCanvasSize(state, image) {
+  return state.layout === "framed" ? framedStampSize(state, image) : frameSize(state);
+}
 
 export const POSTMARK_DEFAULTS = {
   top: "AEROGRAMME",
@@ -448,6 +476,31 @@ function drawPhoto(ctx, image, shiftX, shiftY, state) {
   ctx.restore();
 }
 
+function drawContainedPhoto(ctx, image, x, y, w, h, state) {
+  if (!image) return;
+  const iw = image.naturalWidth || image.width;
+  const ih = image.naturalHeight || image.height;
+  if (!iw || !ih) return;
+
+  const frame = state.frame || DEFAULT_FRAME;
+  const zoom = Math.max(0.2, frame.zoom ?? 1);
+  const rad = ((frame.rotate ?? 0) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const rotatedW = iw * cos + ih * sin;
+  const rotatedH = iw * sin + ih * cos;
+  const scale = Math.min(w / rotatedW, h / rotatedH) * zoom;
+  const filter = toneFilter(state.tone);
+
+  ctx.save();
+  if (filter) ctx.filter = filter;
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate(rad);
+  ctx.scale(frame.flipX ? -1 : 1, 1);
+  ctx.drawImage(image, (-iw * scale) / 2, (-ih * scale) / 2, iw * scale, ih * scale);
+  ctx.restore();
+}
+
 /* ------------------------------------------------------------------ draw --- */
 
 /* corner grips for the cut window: preview only, never in an export */
@@ -605,6 +658,11 @@ function paintPhoto(
 }
 
 function paintStamp(ctx, state, image, { selectedId = null, align = false } = {}) {
+  if (state.layout === "framed") {
+    paintFramedStamp(ctx, state, image, { selectedId });
+    return;
+  }
+
   const g = geometry(state);
   const { W, H, sw, sh, r } = g;
   const angleRad = (state.rotation * Math.PI) / 180;
@@ -649,6 +707,107 @@ function paintStamp(ctx, state, image, { selectedId = null, align = false } = {}
     drawPostmark(ctx, pm, W, H, { selected: selectedId === pm.id });
   }
 
+  ctx.restore();
+}
+
+function framedNotches(state, W, H) {
+  const radius = Math.max(2, ((state.perf ?? DEFAULT_STATE.perf) * W) / 680);
+  const positions = (length) => {
+    const pitch = radius * 3;
+    const count = Math.max(1, Math.floor(Math.max(0, length - 4 * radius) / pitch) + 1);
+    const span = Math.max(0, length - 4 * radius);
+    return Array.from({ length: count }, (_, index) =>
+      count === 1 ? length / 2 : 2 * radius + (span * index) / (count - 1),
+    );
+  };
+  const notches = [];
+
+  for (const x of positions(W)) {
+    notches.push({ x, y: 0, side: "top" }, { x, y: H, side: "bottom" });
+  }
+  for (const y of positions(H)) {
+    notches.push({ x: 0, y, side: "left" }, { x: W, y, side: "right" });
+  }
+
+  return { radius, notches };
+}
+
+function framedOutlinePath(W, H, radius, notches) {
+  const path = new Path2D();
+  path.rect(0, 0, W, H);
+  for (const notch of notches) {
+    path.moveTo(notch.x + radius, notch.y);
+    path.arc(notch.x, notch.y, radius, 0, Math.PI * 2);
+    path.closePath();
+  }
+  return path;
+}
+
+function paintFramedStamp(ctx, state, image, { selectedId = null } = {}) {
+  const { W, H, innerX, innerY, innerW, innerH } = framedStampSize(state, image);
+  const { radius, notches } = framedNotches(state, W, H);
+  const outline = framedOutlinePath(W, H, radius, notches);
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+  ctx.shadowBlur = Math.max(4, W * 0.018);
+  ctx.shadowOffsetY = Math.max(2, W * 0.008);
+  ctx.fill(outline, "evenodd");
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(outline, "evenodd");
+  paintPaper(ctx, state.paper, 0, 0, W, H);
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  for (const notch of notches) {
+    ctx.beginPath();
+    ctx.arc(notch.x, notch.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(outline, "evenodd");
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.16)";
+  ctx.shadowBlur = Math.max(2, radius * 0.2);
+  ctx.lineWidth = Math.max(1.5, radius * 0.12);
+  for (const notch of notches) {
+    const arc = {
+      top: [0, Math.PI],
+      right: [Math.PI / 2, (Math.PI * 3) / 2],
+      bottom: [Math.PI, Math.PI * 2],
+      left: [-Math.PI / 2, Math.PI / 2],
+    }[notch.side];
+    ctx.beginPath();
+    ctx.arc(notch.x, notch.y, radius + ctx.lineWidth, arc[0], arc[1]);
+    ctx.stroke();
+  }
+
+  const edge = Math.max(1, W * 0.002);
+  ctx.shadowBlur = Math.max(2, W * 0.008);
+  ctx.lineWidth = edge;
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
+  ctx.strokeRect(edge / 2, edge / 2, W - edge, H - edge);
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(innerX, innerY, innerW, innerH);
+  ctx.clip();
+  drawContainedPhoto(ctx, image, innerX, innerY, innerW, innerH, state);
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(outline, "evenodd");
+  for (const pm of state.postmarks || []) {
+    drawPostmark(ctx, pm, W, H, { selected: selectedId === pm.id });
+  }
   ctx.restore();
 }
 
@@ -736,16 +895,24 @@ export function pieceBounds(state, { includePostmarks = false } = {}) {
  * Where the two panes of a stacked export land, in output pixels. The gap is
  * given in canvas pixels so a slider reads the same at every scale.
  */
-export function pairLayout({ scale = 1, gap = 0, bleedPx = 0, frameH = CANVAS_H } = {}) {
+export function pairLayout({
+  scale = 1,
+  gap = 0,
+  bleedPx = 0,
+  frameH = CANVAS_H,
+  stampH = frameH,
+} = {}) {
   const bleed = Math.max(0, Math.round(bleedPx));
   const paneW = Math.max(1, Math.round(CANVAS_W * scale));
   const paneH = Math.max(1, Math.round(frameH * scale));
+  const stampPaneH = Math.max(1, Math.round(stampH * scale));
   const gapPx = Math.max(0, Math.round(Math.max(0, gap) * scale));
   return {
     width: paneW + bleed * 2,
-    height: paneH * 2 + gapPx + bleed * 2,
+    height: paneH + stampPaneH + gapPx + bleed * 2,
     paneW,
     paneH,
+    stampPaneH,
     gapPx,
     bleed,
   };
@@ -763,12 +930,15 @@ export function renderExportCanvas({
 }) {
   const includePostmarks = kind === "stamp";
   const { W, H } = frameSize(state);
+  const stampSize = stampCanvasSize(state, image);
   /* "both" is the pair as one file: the stamp pane stacked over the photo pane */
   const stacked = kind === "both";
   const bleed = Math.max(0, Math.round(bleedPx));
 
   if (stacked) {
-    const plan = pairLayout({ scale, gap, bleedPx: bleed, frameH: H });
+    const framed = state.layout === "framed";
+    const stampH = framed ? (stampSize.H * CANVAS_W) / stampSize.W : H;
+    const plan = pairLayout({ scale, gap, bleedPx: bleed, frameH: H, stampH });
     const out = document.createElement("canvas");
     out.width = plan.width;
     out.height = plan.height;
@@ -780,12 +950,22 @@ export function renderExportCanvas({
      * always gets its paper. The underlay also covers sub-pixel seams between
      * the panes once the frame is scaled.
      */
-    const paperState = state.bg === "paper" ? state : { ...state, bg: "paper" };
-    paintPaper(ctx, paperState.paper, 0, 0, out.width, out.height);
+    const paperState = framed || state.bg === "paper" ? state : { ...state, bg: "paper" };
+    if (!framed || state.bg === "paper") {
+      paintPaper(ctx, paperState.paper, 0, 0, out.width, out.height);
+    }
 
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    paintStamp(ctx, paperState, image, { align: true });
-    ctx.translate(0, H + Math.max(0, gap));
+    if (framed) {
+      const stampScale = CANVAS_W / stampSize.W;
+      ctx.save();
+      ctx.scale(stampScale, stampScale);
+      paintStamp(ctx, paperState, image);
+      ctx.restore();
+    } else {
+      paintStamp(ctx, paperState, image, { align: true });
+    }
+    ctx.translate(0, stampH + Math.max(0, gap));
     paintPhoto(ctx, state, image, { pierce });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     return out;
@@ -794,9 +974,11 @@ export function renderExportCanvas({
   /* a cutout is the whole photo with a window in it, so trimming would crop it
      down to the window and drop the photo the window was cut from */
   const bounds =
-    trim && kind === "stamp"
-      ? pieceBounds(state, { includePostmarks })
-      : { x: 0, y: 0, w: W, h: H };
+    kind === "stamp" && state.layout === "framed"
+      ? { x: 0, y: 0, w: stampSize.W, h: stampSize.H }
+      : trim && kind === "stamp"
+        ? pieceBounds(state, { includePostmarks })
+        : { x: 0, y: 0, w: W, h: H };
 
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(bounds.w * scale) + bleed * 2);
@@ -906,7 +1088,11 @@ function drawCutMarks(ctx, x, y, w, h, gap) {
 }
 
 export function renderSheet({ state, image, page = "a4", mm = 40, bleedMm = 0 }) {
-  const bounds = pieceBounds(state, { includePostmarks: true });
+  const stampSize = stampCanvasSize(state, image);
+  const bounds =
+    state.layout === "framed"
+      ? { x: 0, y: 0, w: stampSize.W, h: stampSize.H }
+      : pieceBounds(state, { includePostmarks: true });
   const plan = sheetPlan({
     page,
     mm,

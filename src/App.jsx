@@ -30,6 +30,7 @@ import {
   renderExportCanvas,
   renderSheet,
   renderStamp,
+  stampCanvasSize,
   sheetPlan,
 } from "./lib/stamp.js";
 import { decodeLook, encodeLook, sanitizeLook } from "./lib/look.js";
@@ -150,7 +151,11 @@ async function preparePhoto(file) {
 
   const long = Math.max(bitmap.width || 0, bitmap.height || 0);
   if (!long) return null;
-  if (long <= MAX_PHOTO_PX) return { el: bitmap, blob: file, file, downscaled: false };
+  const sourceWidth = bitmap.width;
+  const sourceHeight = bitmap.height;
+  if (long <= MAX_PHOTO_PX) {
+    return { el: bitmap, blob: file, file, sourceWidth, sourceHeight, downscaled: false };
+  }
 
   const fit = MAX_PHOTO_PX / long;
   const w = Math.max(1, Math.round(bitmap.width * fit));
@@ -169,7 +174,7 @@ async function preparePhoto(file) {
     copy.getContext("2d").drawImage(small, 0, 0);
     const blob = await canvasBlob(copy);
     bitmap.close?.();
-    return { el: small, blob: blob || file, file, downscaled: true };
+    return { el: small, blob: blob || file, file, sourceWidth, sourceHeight, downscaled: true };
   } catch {
     /* resize options are newer than the API itself: fall through to a canvas */
   }
@@ -182,7 +187,7 @@ async function preparePhoto(file) {
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close?.();
   const blob = await canvasBlob(canvas);
-  return { el: canvas, blob: blob || file, file, downscaled: true };
+  return { el: canvas, blob: blob || file, file, sourceWidth, sourceHeight, downscaled: true };
 }
 
 /* one close glyph for the sheet, the postmark rows and the presets */
@@ -288,6 +293,8 @@ export default function App() {
   const [image, setImage] = useState(() => ({
     el: createSampleImage(),
     name: SAMPLE_NOTE,
+    sourceWidth: 1200,
+    sourceHeight: 1500,
     /* the untouched upload, kept for high-resolution exports */
     file: null,
   }));
@@ -396,9 +403,12 @@ export default function App() {
   useEffect(() => {
     const photo = photoRef.current;
     const piece = stampRef.current;
-    if (!photo || !piece) return;
-    ctxRef.current = { photo: photo.getContext("2d"), stamp: piece.getContext("2d") };
-  }, []);
+    if (!piece) return;
+    ctxRef.current = {
+      photo: photo?.getContext("2d") ?? null,
+      stamp: piece.getContext("2d"),
+    };
+  }, [stamp.layout]);
 
   const imageId = (el) => {
     if (!el) return 0;
@@ -422,6 +432,8 @@ export default function App() {
     const id = imageId(image.el);
     const photoKey = [
       id,
+      state.layout,
+      state.margin,
       /* a new frame ratio resizes both canvases, so both must repaint */
       state.ratio,
       state.cx,
@@ -441,6 +453,8 @@ export default function App() {
     ].join("|");
     const stampKey = [
       id,
+      state.layout,
+      state.margin,
       state.ratio,
       state.rotation,
       state.paper,
@@ -450,6 +464,12 @@ export default function App() {
       state.shape,
       state.size,
       state.perf,
+      state.frame.zoom,
+      state.frame.rotate,
+      state.frame.flipX,
+      state.tone?.brightness,
+      state.tone?.contrast,
+      state.tone?.saturation,
       selectedPostmark,
     ].join("|");
 
@@ -466,7 +486,7 @@ export default function App() {
     if (!drawPhoto && !drawStamp) return;
 
     renderStamp({
-      photoCtx: drawPhoto ? photoCtx : null,
+      photoCtx: state.layout === "cut" && drawPhoto ? photoCtx : null,
       stampCtx: drawStamp ? stampCtx : null,
       state,
       image: image.el,
@@ -604,7 +624,7 @@ export default function App() {
     };
     canvases.forEach((canvas) => canvas.addEventListener("touchmove", hold, { passive: false }));
     return () => canvases.forEach((canvas) => canvas.removeEventListener("touchmove", hold));
-  }, []);
+  }, [stamp.layout]);
 
   /* keep the current look between visits */
   useEffect(() => {
@@ -677,11 +697,16 @@ export default function App() {
       if (old && old !== next.el && typeof old.close === "function" && !old.getContext) {
         old.close();
       }
-      imageElRef.current = next.el;
+      const photo = {
+        ...next,
+        sourceWidth: next.sourceWidth || next.el.naturalWidth || next.el.width,
+        sourceHeight: next.sourceHeight || next.el.naturalHeight || next.el.height,
+      };
+      imageElRef.current = photo.el;
       releaseExportImage();
-      setImage(next);
+      setImage(photo);
 
-      const shot = next.file || next.matchRatio ? shotRatio(next.el) : null;
+      const shot = photo.file || photo.matchRatio ? shotRatio(photo.el) : null;
       if (!shot) return;
       if (next.file) {
         commit({ ratio: shot });
@@ -817,7 +842,13 @@ export default function App() {
           fallback();
           return;
         }
-        applyImage({ el: prepared.el, name: file.name, file: prepared.file });
+        applyImage({
+          el: prepared.el,
+          name: file.name,
+          file: prepared.file,
+          sourceWidth: prepared.sourceWidth,
+          sourceHeight: prepared.sourceHeight,
+        });
         savePhoto(prepared.blob, file.name);
         notifyUpload(
           heavy
@@ -853,7 +884,8 @@ export default function App() {
 
   const clientToCanvas = (canvas, clientX, clientY) => {
     const rect = canvas.getBoundingClientRect();
-    const { W, H } = frameSize(stampRefState.current);
+    const W = canvas.width;
+    const H = canvas.height;
     return {
       x: ((clientX - rect.left) / rect.width) * W,
       y: ((clientY - rect.top) / rect.height) * H,
@@ -1099,8 +1131,9 @@ export default function App() {
     const canvas = stampRef.current;
     if (!canvas) return null;
     const { x, y } = clientToCanvas(canvas, clientX, clientY);
-    const rad = (-stamp.rotation * Math.PI) / 180;
-    const { W, H } = frameSize(stamp);
+    const rad = stamp.layout === "cut" ? (-stamp.rotation * Math.PI) / 180 : 0;
+    const W = canvas.width;
+    const H = canvas.height;
     const cx = W / 2;
     const cy = H / 2;
     const dx = x - cx;
@@ -1156,11 +1189,12 @@ export default function App() {
     const dy = (event.clientY - drag.clientY) * scaleY;
 
     /* screen delta -> unrotated canvas space */
-    const rad = (-stamp.rotation * Math.PI) / 180;
+    const rad = stamp.layout === "cut" ? (-stamp.rotation * Math.PI) / 180 : 0;
     const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
     const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
 
-    const { W, H } = frameSize(stamp);
+    const W = canvas.width;
+    const H = canvas.height;
     updatePostmark(
       drag.id,
       {
@@ -1284,19 +1318,29 @@ export default function App() {
     return true;
   };
 
-  const trimBounds = pieceBounds(stamp, { includePostmarks: true });
+  const frameShape = frameSize(stamp);
+  const stampCanvasShape = stampCanvasSize(stamp, image.el);
+  const exportStampShape = stampCanvasSize(stamp, {
+    width: image.sourceWidth || image.el?.naturalWidth || image.el?.width,
+    height: image.sourceHeight || image.el?.naturalHeight || image.el?.height,
+  });
+  const trimBounds =
+    stamp.layout === "framed"
+      ? { x: 0, y: 0, w: exportStampShape.W, h: exportStampShape.H }
+      : pieceBounds(stamp, { includePostmarks: true });
   const sheetPlanNow = sheetPlan({
     page: sheetOpts.page,
     mm: sheetOpts.mm,
     aspect: trimBounds.h / Math.max(1, trimBounds.w),
   });
-  /* both previews and every export take their height from the frame ratio */
-  const frameShape = frameSize(stamp);
   /* the loaded photo's own shape, offered as a one-click frame ratio */
   const photoW = image.el?.naturalWidth || image.el?.width || 0;
   const photoH = image.el?.naturalHeight || image.el?.height || 0;
   const photoRatio = shotRatio(image.el);
-  const frameBounds = exportOpts.trim ? trimBounds : { w: frameShape.W, h: frameShape.H };
+  const frameBounds =
+    exportOpts.trim && stamp.layout === "cut"
+      ? trimBounds
+      : { w: exportStampShape.W, h: exportStampShape.H };
   const printPx = ((exportOpts.mm / 25.4) * exportOpts.dpi) / 1;
   const wantedScale = exportOpts.print ? printPx / Math.max(1, frameBounds.w) : exportOpts.scale;
   /* a print size describes the trimmed stamp tile; a pane is always a full frame */
@@ -1314,11 +1358,20 @@ export default function App() {
    */
   const pairGap = Math.max(0, exportOpts.pairGap);
   const pairWanted = exportOpts.pairSize === "share" ? Math.min(1, paneWanted) : paneWanted;
+  const pairStampH =
+    stamp.layout === "framed"
+      ? (exportStampShape.H * frameShape.W) / exportStampShape.W
+      : frameShape.H;
   const bothScale = Math.min(
     Math.max(0.05, pairWanted),
-    MAX_EXPORT_PX / (frameShape.H * 2 + pairGap),
+    MAX_EXPORT_PX / (pairStampH + frameShape.H + pairGap),
   );
-  const bothSides = pairLayout({ scale: bothScale, gap: pairGap, frameH: frameShape.H });
+  const bothSides = pairLayout({
+    scale: bothScale,
+    gap: pairGap,
+    frameH: frameShape.H,
+    stampH: pairStampH,
+  });
   const exportSides = {
     w: Math.max(1, Math.round(frameBounds.w * exportScale)),
     h: Math.max(1, Math.round(frameBounds.h * exportScale)),
@@ -1589,6 +1642,26 @@ export default function App() {
         </SheetClose>
       </SheetHeader>
 
+      <div className="grp layout-control">
+        <span className="lab">Layout</span>
+        <div className="seg" role="group" aria-label="Stamp layout">
+          <button
+            type="button"
+            aria-pressed={stamp.layout === "cut"}
+            onClick={() => commit({ layout: "cut" })}
+          >
+            Cut from photo
+          </button>
+          <button
+            type="button"
+            aria-pressed={stamp.layout === "framed"}
+            onClick={() => commit({ layout: "framed", perf: 12 })}
+          >
+            Whole photo in stamp
+          </button>
+        </div>
+      </div>
+
       <Group id="photo" title="Photo" open={openGroups.photo} onToggle={() => toggleGroup("photo")}>
         <input
           ref={fileRef}
@@ -1618,33 +1691,37 @@ export default function App() {
         </button>
         <p className="note">{image.name}</p>
 
-        {/* the frame follows the photo: an upload picks its shape automatically */}
-        <div className="grp">
-          <span className="lab">Frame ratio</span>
-          <div className="seg" role="group" aria-label="Frame ratio">
-            {FRAME_RATIOS.map((option) => (
+        {stamp.layout === "cut" && (
+          <>
+            {/* the frame follows the photo: an upload picks its shape automatically */}
+            <div className="grp">
+              <span className="lab">Frame ratio</span>
+              <div className="seg" role="group" aria-label="Frame ratio">
+                {FRAME_RATIOS.map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={Math.abs((stamp.ratio ?? DEFAULT_RATIO) - option.value) < 1e-6}
+                    onClick={() => commit({ ratio: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
               <button
-                key={option.label}
+                className="btn ghost mini"
                 type="button"
-                aria-pressed={Math.abs((stamp.ratio ?? DEFAULT_RATIO) - option.value) < 1e-6}
-                onClick={() => commit({ ratio: option.value })}
+                disabled={!photoRatio}
+                aria-pressed={
+                  photoRatio ? Math.abs((stamp.ratio ?? DEFAULT_RATIO) - photoRatio) < 0.01 : false
+                }
+                onClick={() => photoRatio && commit({ ratio: +photoRatio.toFixed(4) })}
               >
-                {option.label}
+                Match Photo{photoRatio ? ` · ${photoW} × ${photoH}` : ""}
               </button>
-            ))}
-          </div>
-          <button
-            className="btn ghost mini"
-            type="button"
-            disabled={!photoRatio}
-            aria-pressed={
-              photoRatio ? Math.abs((stamp.ratio ?? DEFAULT_RATIO) - photoRatio) < 0.01 : false
-            }
-            onClick={() => photoRatio && commit({ ratio: +photoRatio.toFixed(4) })}
-          >
-            Match Photo{photoRatio ? ` · ${photoW} × ${photoH}` : ""}
-          </button>
-        </div>
+            </div>
+          </>
+        )}
 
         <div className="grp">
           <label className="lab" htmlFor="toneBright">
@@ -1888,58 +1965,62 @@ export default function App() {
       </Group>
 
       <Group id="stamp" title="Stamp" open={openGroups.stamp} onToggle={() => toggleGroup("stamp")}>
-        <div className="grp">
-          <label className="lab" htmlFor="rot">
-            Stamp rotation <span>{stamp.rotation}°</span>
-          </label>
-          <input
-            id="rot"
-            type="range"
-            min="-45"
-            max="45"
-            value={stamp.rotation}
-            aria-valuetext={`${stamp.rotation} degrees`}
-            onChange={(event) =>
-              commit({ rotation: Number(event.target.value) }, { coalesce: true })
-            }
-          />
-        </div>
+        {stamp.layout === "cut" && (
+          <>
+            <div className="grp">
+              <label className="lab" htmlFor="rot">
+                Stamp rotation <span>{stamp.rotation}°</span>
+              </label>
+              <input
+                id="rot"
+                type="range"
+                min="-45"
+                max="45"
+                value={stamp.rotation}
+                aria-valuetext={`${stamp.rotation} degrees`}
+                onChange={(event) =>
+                  commit({ rotation: Number(event.target.value) }, { coalesce: true })
+                }
+              />
+            </div>
 
-        <div className="grp">
-          <span className="lab">Cut window ratio</span>
-          <div className="seg" role="group" aria-label="Cut window ratio lock">
-            {RATIOS.map((option) => (
-              <button
-                key={option.label}
-                type="button"
-                aria-pressed={ratio === option.value}
-                onClick={() => {
-                  setRatio(option.value);
-                  if (option.value) commit({ shape: option.value });
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
+            <div className="grp">
+              <span className="lab">Cut window ratio</span>
+              <div className="seg" role="group" aria-label="Cut window ratio lock">
+                {RATIOS.map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={ratio === option.value}
+                    onClick={() => {
+                      setRatio(option.value);
+                      if (option.value) commit({ shape: option.value });
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        <div className="grp">
-          <label className="lab" htmlFor="size">
-            Stamp scale <span>{Math.round(stamp.size * 100)}%</span>
-          </label>
-          <input
-            id="size"
-            type="range"
-            min="20"
-            max="70"
-            value={Math.round(stamp.size * 100)}
-            aria-valuetext={`${Math.round(stamp.size * 100)} percent`}
-            onChange={(event) =>
-              commit({ size: Number(event.target.value) / 100 }, { coalesce: true })
-            }
-          />
-        </div>
+            <div className="grp">
+              <label className="lab" htmlFor="size">
+                Stamp scale <span>{Math.round(stamp.size * 100)}%</span>
+              </label>
+              <input
+                id="size"
+                type="range"
+                min="20"
+                max="70"
+                value={Math.round(stamp.size * 100)}
+                aria-valuetext={`${Math.round(stamp.size * 100)} percent`}
+                onChange={(event) =>
+                  commit({ size: Number(event.target.value) / 100 }, { coalesce: true })
+                }
+              />
+            </div>
+          </>
+        )}
 
         <div className="grp">
           <label className="lab" htmlFor="perf">
@@ -1956,36 +2037,57 @@ export default function App() {
           />
         </div>
 
-        <div className="grp">
-          <label className="lab" htmlFor="px">
-            Horizontal position <span>{Math.round(stamp.cx * 100)}%</span>
-          </label>
-          <input
-            id="px"
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(stamp.cx * 100)}
-            aria-valuetext={`${Math.round(stamp.cx * 100)} percent`}
-            onChange={(event) =>
-              commit({ cx: Number(event.target.value) / 100 }, { coalesce: true })
-            }
-          />
-          <label className="lab" htmlFor="py">
-            Vertical position <span>{Math.round(stamp.cy * 100)}%</span>
-          </label>
-          <input
-            id="py"
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(stamp.cy * 100)}
-            aria-valuetext={`${Math.round(stamp.cy * 100)} percent`}
-            onChange={(event) =>
-              commit({ cy: Number(event.target.value) / 100 }, { coalesce: true })
-            }
-          />
-        </div>
+        {stamp.layout === "framed" && (
+          <div className="grp margin-control">
+            <label className="lab" htmlFor="margin">
+              Margin <span>{Math.round(stamp.margin * 100)}%</span>
+            </label>
+            <input
+              id="margin"
+              type="range"
+              min="6"
+              max="20"
+              value={Math.round(stamp.margin * 100)}
+              aria-valuetext={`${Math.round(stamp.margin * 100)} percent`}
+              onChange={(event) =>
+                commit({ margin: Number(event.target.value) / 100 }, { coalesce: true })
+              }
+            />
+          </div>
+        )}
+
+        {stamp.layout === "cut" && (
+          <div className="grp">
+            <label className="lab" htmlFor="px">
+              Horizontal position <span>{Math.round(stamp.cx * 100)}%</span>
+            </label>
+            <input
+              id="px"
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(stamp.cx * 100)}
+              aria-valuetext={`${Math.round(stamp.cx * 100)} percent`}
+              onChange={(event) =>
+                commit({ cx: Number(event.target.value) / 100 }, { coalesce: true })
+              }
+            />
+            <label className="lab" htmlFor="py">
+              Vertical position <span>{Math.round(stamp.cy * 100)}%</span>
+            </label>
+            <input
+              id="py"
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(stamp.cy * 100)}
+              aria-valuetext={`${Math.round(stamp.cy * 100)} percent`}
+              onChange={(event) =>
+                commit({ cy: Number(event.target.value) / 100 }, { coalesce: true })
+              }
+            />
+          </div>
+        )}
 
         <div className="grp">
           <span className="lab">Photo framing</span>
@@ -2557,15 +2659,19 @@ export default function App() {
           </div>
         </header>
 
-        <div className="stage">
-          <figure>
+        <div className={canvasClass("stage", stamp.layout === "framed" && "stage--framed")}>
+          <figure className={canvasClass(stamp.layout === "framed" && "stage-stamp--framed")}>
             <div className="canvas-frame">
               <canvas
                 ref={stampRef}
-                width={frameShape.W}
-                height={frameShape.H}
+                width={stampCanvasShape.W}
+                height={stampCanvasShape.H}
                 tabIndex={0}
-                aria-label="Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
+                aria-label={
+                  stamp.layout === "framed"
+                    ? "Framed stamp preview. Drag a postmark to move it or use the arrow keys."
+                    : "Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
+                }
                 className={canvasClass(stamp.bg === "clear" && "chk", dragActive && "over")}
                 onPointerDown={onStampPointerDown}
                 onPointerMove={onStampPointerMove}
@@ -2575,29 +2681,33 @@ export default function App() {
                 {...dropHandlers}
               />
             </div>
-            <figcaption>Isolated stamp</figcaption>
+            <figcaption>
+              {stamp.layout === "framed" ? "Whole photo in stamp" : "Isolated stamp"}
+            </figcaption>
           </figure>
 
-          <figure>
-            <div className="canvas-frame">
-              <canvas
-                ref={photoRef}
-                width={frameShape.W}
-                height={frameShape.H}
-                tabIndex={0}
-                aria-label="Photo with cutout preview. Drag the cut window to move it, pinch to zoom and straighten, or use the arrow keys."
-                className={canvasClass(dragActive && "over")}
-                style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
-                onPointerDown={onPhotoPointerDown}
-                onPointerMove={onPhotoPointerMove}
-                onPointerUp={endPointer}
-                onPointerCancel={endPointer}
-                onKeyDown={nudgeCut}
-                {...dropHandlers}
-              />
-            </div>
-            <figcaption>Photo with stamp hole</figcaption>
-          </figure>
+          {stamp.layout === "cut" && (
+            <figure className="stage-photo">
+              <div className="canvas-frame">
+                <canvas
+                  ref={photoRef}
+                  width={frameShape.W}
+                  height={frameShape.H}
+                  tabIndex={0}
+                  aria-label="Photo with cutout preview. Drag the cut window to move it, pinch to zoom and straighten, or use the arrow keys."
+                  className={canvasClass(dragActive && "over")}
+                  style={{ cursor: pinching ? "zoom-in" : dragging ? "grabbing" : "grab" }}
+                  onPointerDown={onPhotoPointerDown}
+                  onPointerMove={onPhotoPointerMove}
+                  onPointerUp={endPointer}
+                  onPointerCancel={endPointer}
+                  onKeyDown={nudgeCut}
+                  {...dropHandlers}
+                />
+              </div>
+              <figcaption>Photo with stamp hole</figcaption>
+            </figure>
+          )}
         </div>
 
         <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
@@ -2609,9 +2719,6 @@ export default function App() {
             </button>
             <button type="button" onClick={addPostmark}>
               + Mark
-            </button>
-            <button type="button" onClick={undo} disabled={undoCount === 0}>
-              Undo
             </button>
             <button type="button" className="primary" onClick={downloadStamp}>
               Stamp

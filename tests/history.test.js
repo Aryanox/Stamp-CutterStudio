@@ -14,6 +14,10 @@ import {
 const state = (cx) => ({ cx });
 
 test("describeChange names the fields that moved", () => {
+  assert.equal(
+    describeChange({ layout: "cut", margin: 0.1 }, { layout: "framed", margin: 0.15 }),
+    "Layout + Stamp margin",
+  );
   assert.equal(describeChange(state(0.2), state(0.6)), "Position");
   assert.equal(describeChange({ cx: 0.2, cy: 0.2 }, { cx: 0.6, cy: 0.6 }), "Position");
   assert.equal(

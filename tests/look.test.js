@@ -21,6 +21,8 @@ test("sanitizeLook keeps a look the panel could have produced", () => {
     rotation: -12,
     paper: "#cdb592",
     bg: "clear",
+    layout: "framed",
+    margin: 0.12,
     cx: 0.2,
     cy: 0.8,
     frame: { zoom: 2.1, rotate: 4, flipX: true },
@@ -30,8 +32,15 @@ test("sanitizeLook keeps a look the panel could have produced", () => {
   assert.deepEqual(sanitizeLook(look), look);
 });
 
+test("sanitizeLook defaults fields missing from an older look", () => {
+  const look = sanitizeLook({ size: 0.55 });
+  assert.equal(look.layout, "cut");
+  assert.equal(look.margin, DEFAULT_STATE.margin);
+});
+
 test("sanitizeLook clamps numbers a look could not have produced", () => {
   const look = sanitizeLook({
+    margin: 8,
     size: 900,
     perf: -4,
     rotation: 720,
@@ -47,6 +56,7 @@ test("sanitizeLook clamps numbers a look could not have produced", () => {
   assert.equal(look.shape, 0.4);
   assert.equal(look.cx, 0);
   assert.equal(look.cy, 1);
+  assert.equal(look.margin, 0.2);
   assert.equal(look.frame.zoom, 3);
   assert.equal(look.frame.rotate, -15);
   assert.equal(look.tone.brightness, 50);

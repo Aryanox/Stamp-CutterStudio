@@ -10,6 +10,8 @@ export const COALESCE_MS = 450;
 
 /* history entries are labelled by what actually changed */
 export const CHANGE_LABELS = {
+  layout: "Layout",
+  margin: "Stamp margin",
   rotation: "Stamp rotation",
   shape: "Stamp aspect",
   size: "Stamp scale",

@@ -15,7 +15,9 @@ import {
   DEFAULT_FRAME,
   DEFAULT_STATE,
   DEFAULT_TONE,
+  MAX_MARGIN,
   MAX_RATIO,
+  MIN_MARGIN,
   MIN_RATIO,
   POSTMARK_DEFAULTS,
 } from "./stamp.js";
@@ -61,6 +63,8 @@ export function sanitizeLook(saved) {
   const frame = look.frame && typeof look.frame === "object" ? look.frame : {};
   const tone = look.tone && typeof look.tone === "object" ? look.tone : {};
   return {
+    layout: look.layout === "framed" ? "framed" : "cut",
+    margin: num(look.margin, DEFAULT_STATE.margin, MIN_MARGIN, MAX_MARGIN),
     ratio: num(look.ratio, DEFAULT_STATE.ratio, MIN_RATIO, MAX_RATIO),
     shape: num(look.shape, DEFAULT_STATE.shape, 0.4, 2.5),
     size: num(look.size, DEFAULT_STATE.size, 0.2, 0.7),

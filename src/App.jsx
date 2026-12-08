@@ -207,30 +207,32 @@ function CloseIcon() {
 function Group({ id, title, meta, open, onToggle, children }) {
   return (
     <section className="acc" data-open={open ? "true" : "false"}>
-      <button
-        type="button"
-        className="acc-head"
-        aria-expanded={open}
-        aria-controls={`group-${id}`}
-        onClick={onToggle}
-      >
-        <span className="acc-title">{title}</span>
-        {meta ? <span className="acc-meta">{meta}</span> : null}
-        <svg
-          className="acc-chev"
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
+      <h3 className="acc-heading">
+        <button
+          type="button"
+          className="acc-head"
+          aria-expanded={open}
+          aria-controls={`group-${id}`}
+          onClick={onToggle}
         >
-          <path d="M6 9l6 6 6-6" />
-        </svg>
-      </button>
+          <span className="acc-title">{title}</span>
+          {meta ? <span className="acc-meta">{meta}</span> : null}
+          <svg
+            className="acc-chev"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+      </h3>
       <div className="acc-body" id={`group-${id}`} hidden={!open}>
         {children}
       </div>
@@ -1594,6 +1596,7 @@ export default function App() {
           type="file"
           accept="image/*"
           hidden
+          aria-label="Upload photo"
           onChange={onFileChange}
         />
         <button className="btn" type="button" onClick={() => fileRef.current?.click()}>
@@ -1613,9 +1616,7 @@ export default function App() {
           </svg>
           Upload photo
         </button>
-        <p className="note" title={image.name}>
-          {image.name}
-        </p>
+        <p className="note">{image.name}</p>
 
         {/* the frame follows the photo: an upload picks its shape automatically */}
         <div className="grp">
@@ -1788,7 +1789,6 @@ export default function App() {
                   key={ink}
                   type="button"
                   aria-label={`Ink ${ink}`}
-                  title={`Ink ${ink}`}
                   aria-pressed={activePostmark.color === ink}
                   style={{ background: ink }}
                   onClick={() => updatePostmark(activePostmark.id, { color: ink })}
@@ -1798,7 +1798,6 @@ export default function App() {
                 type="color"
                 className="ink-picker"
                 aria-label="Custom ink colour"
-                title="Custom ink colour"
                 value={activePostmark.color}
                 onChange={(event) =>
                   updatePostmark(
@@ -2067,7 +2066,6 @@ export default function App() {
                 key={paper.value}
                 type="button"
                 aria-label={paper.label}
-                title={paper.label}
                 aria-pressed={stamp.paper === paper.value}
                 style={{ background: paper.value }}
                 onClick={() => commit({ paper: paper.value })}
@@ -2405,6 +2403,7 @@ export default function App() {
           type="file"
           accept="application/json,.json"
           hidden
+          aria-label="Import presets"
           onChange={(event) => {
             importPresets(event.target.files[0]);
             event.target.value = "";

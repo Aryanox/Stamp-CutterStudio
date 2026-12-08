@@ -837,6 +837,11 @@ select.text-input option {
   border-top: 1px solid var(--hairline);
 }
 
+.acc-heading {
+  margin: 0;
+  font: inherit;
+}
+
 .acc:first-of-type {
   border-top: 0;
 }

@@ -205,6 +205,10 @@
 }
 
 @media (max-width: 900px) {
+  .site-footer {
+    z-index: 0;
+  }
+
   .site-footer__grid {
     grid-template-columns: 1fr 1fr;
     padding: 40px 0;
@@ -229,9 +233,9 @@
     min-height: 44px;
   }
 
-  /* the fixed dock covers the last 60px, and it lives outside .app's padding */
+  /* keep footer actions above the fixed mobile dock */
   .site-footer__base {
-    padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
   }
 }
 

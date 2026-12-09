@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import SpaceBackground from "./components/SpaceBackground.jsx";
+import ColorPicker from "./components/ColorPicker.jsx";
 import {
   Sheet,
   SheetClose,
@@ -10,6 +11,7 @@ import {
   SheetTrigger,
 } from "./components/Sheet.jsx";
 import {
+  DEFAULT_EDGE,
   DEFAULT_FRAME,
   DEFAULT_LABEL,
   DEFAULT_PAPER_COLOR,
@@ -22,6 +24,7 @@ import {
   MIN_TEETH,
   borderPercentFromMargin,
   marginFromBorderPercent,
+  contrastingInk,
   PRINT_DPI,
   POSTMARK_DEFAULTS,
   clampUnit,
@@ -63,6 +66,17 @@ const PAPERS = [
 const BACKGROUNDS = [
   { label: "Paper Stock", value: "paper" },
   { label: "Transparent", value: "clear" },
+];
+
+/*
+ * Outline colours for the framed edge glow. "auto" is drawn from the paper at
+ * render time, so the swatch previews it with the current paper and its
+ * contrasting ink instead of a fixed colour.
+ */
+const OUTLINE_SWATCHES = [
+  { label: "Auto, contrasts with the paper", value: "auto" },
+  { label: "Ink", value: "#1f2933" },
+  { label: "White", value: "#ffffff" },
 ];
 
 const POSTMARK_INKS = ["#1f2933", "#111111", "#8c2f2f", "#31543f"];
@@ -507,6 +521,9 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
       state.tone?.brightness,
       state.tone?.contrast,
       state.tone?.saturation,
+      state.edge?.color,
+      state.edge?.strength,
+      state.edge?.width,
       pierceRef.current ? "pierce" : "paper",
     ].join("|");
     const stampKey = [
@@ -530,6 +547,9 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
       state.tone?.brightness,
       state.tone?.contrast,
       state.tone?.saturation,
+      state.edge?.color,
+      state.edge?.strength,
+      state.edge?.width,
       state.label?.show,
       state.label?.country,
       state.label?.value,
@@ -1840,6 +1860,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
   const activePostmark = stamp.postmarks.find((pm) => pm.id === selectedPostmark) || null;
   const frame = stamp.frame || DEFAULT_FRAME;
   const tone = { ...DEFAULT_TONE, ...(stamp.tone || {}) };
+  const edge = { ...DEFAULT_EDGE, ...(stamp.edge || {}) };
   /* the framed panel speaks 0–100 for the paper band; margin is the fraction */
   const borderPercent = borderPercentFromMargin(stamp.margin);
   const toneIsDefault = Object.keys(DEFAULT_TONE).every((key) => tone[key] === DEFAULT_TONE[key]);
@@ -1869,6 +1890,9 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
     tone.brightness,
     tone.contrast,
     tone.saturation,
+    edge.color,
+    edge.strength,
+    edge.width,
   ].join("|");
 
   /*
@@ -2196,17 +2220,12 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                   onClick={() => updatePostmark(activePostmark.id, { color: ink })}
                 />
               ))}
-              <input
-                type="color"
-                className="ink-picker"
-                aria-label="Custom ink colour"
+              <ColorPicker
+                id="postmark-colour"
+                label="Custom ink colour"
                 value={activePostmark.color}
-                onChange={(event) =>
-                  updatePostmark(
-                    activePostmark.id,
-                    { color: event.target.value },
-                    { coalesce: true },
-                  )
+                onChange={(color) =>
+                  updatePostmark(activePostmark.id, { color }, { coalesce: true })
                 }
               />
             </div>
@@ -2305,9 +2324,10 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
             {stamp.label.show ? "Hide label" : "Show label"}
           </button>
           <div className="field-grid">
-            <label className="field">
+            <label className="field" htmlFor="label-country">
               <span className="lab">Country</span>
               <input
+                id="label-country"
                 className="text-input"
                 type="text"
                 maxLength={12}
@@ -2315,9 +2335,10 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                 onChange={(event) => setLabel({ country: event.target.value })}
               />
             </label>
-            <label className="field">
+            <label className="field" htmlFor="label-value">
               <span className="lab">Value</span>
               <input
+                id="label-value"
                 className="text-input"
                 type="text"
                 maxLength={12}
@@ -2501,12 +2522,11 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                 onClick={() => commit({ paper: paper.value })}
               />
             ))}
-            <input
-              type="color"
-              className="ink-picker"
-              aria-label="Custom paper colour"
+            <ColorPicker
+              id="paper-colour"
+              label="Custom paper colour"
               value={stamp.paper}
-              onChange={(event) => commit({ paper: event.target.value }, { coalesce: true })}
+              onChange={(paper) => commit({ paper }, { coalesce: true })}
             />
           </div>
           <p className="note">Custom paper colour · {stamp.paper.toUpperCase()}</p>
@@ -2529,56 +2549,140 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
         </div>
 
         {stamp.layout === "framed" && (
-          <div className="grp">
-            <label className="lab" htmlFor="teeth">
-              Teeth (long edge) <span>{stamp.teeth}</span>
-            </label>
-            <input
-              id="teeth"
-              type="range"
-              min={MIN_TEETH}
-              max={MAX_TEETH}
-              step="1"
-              value={stamp.teeth}
-              aria-valuetext={`${stamp.teeth} teeth along the long edge`}
-              onChange={(event) =>
-                commit({ teeth: Number(event.target.value) }, { coalesce: true })
-              }
-            />
-            <label className="lab" htmlFor="teethSize">
-              Teeth size <span>{stamp.teethSize}</span>
-            </label>
-            <input
-              id="teethSize"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={stamp.teethSize}
-              aria-valuetext={`${stamp.teethSize} percent`}
-              onChange={(event) =>
-                commit({ teethSize: Number(event.target.value) }, { coalesce: true })
-              }
-            />
-            <label className="lab" htmlFor="border">
-              Border <span>{borderPercent}</span>
-            </label>
-            <input
-              id="border"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={borderPercent}
-              aria-valuetext={`${borderPercent} percent`}
-              onChange={(event) =>
-                commit(
-                  { margin: marginFromBorderPercent(Number(event.target.value)) },
-                  { coalesce: true },
-                )
-              }
-            />
-          </div>
+          <>
+            <div className="grp">
+              <label className="lab" htmlFor="teeth">
+                Teeth (long edge) <span>{stamp.teeth}</span>
+              </label>
+              <input
+                id="teeth"
+                type="range"
+                min={MIN_TEETH}
+                max={MAX_TEETH}
+                step="1"
+                value={stamp.teeth}
+                aria-valuetext={`${stamp.teeth} teeth along the long edge`}
+                onChange={(event) =>
+                  commit({ teeth: Number(event.target.value) }, { coalesce: true })
+                }
+              />
+              <label className="lab" htmlFor="teethSize">
+                Teeth size <span>{stamp.teethSize}</span>
+              </label>
+              <input
+                id="teethSize"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={stamp.teethSize}
+                aria-valuetext={`${stamp.teethSize} percent`}
+                onChange={(event) =>
+                  commit({ teethSize: Number(event.target.value) }, { coalesce: true })
+                }
+              />
+              <label className="lab" htmlFor="border">
+                Border <span>{borderPercent}</span>
+              </label>
+              <input
+                id="border"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={borderPercent}
+                aria-valuetext={`${borderPercent} percent`}
+                onChange={(event) =>
+                  commit(
+                    { margin: marginFromBorderPercent(Number(event.target.value)) },
+                    { coalesce: true },
+                  )
+                }
+              />
+            </div>
+
+            <div className="grp">
+              <span className="lab">Outline</span>
+              <div className="sw" role="group" aria-label="Outline colour">
+                {OUTLINE_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch.value}
+                    type="button"
+                    aria-label={swatch.label}
+                    aria-pressed={edge.color === swatch.value}
+                    style={
+                      swatch.value === "auto"
+                        ? {
+                            background: `linear-gradient(135deg, ${stamp.paper} 0 50%, ${contrastingInk(stamp.paper)} 50% 100%)`,
+                          }
+                        : { background: swatch.value }
+                    }
+                    onClick={() => commit({ edge: { ...edge, color: swatch.value } })}
+                  />
+                ))}
+                <ColorPicker
+                  id="outline-colour"
+                  label="Custom outline colour"
+                  value={edge.color === "auto" ? contrastingInk(stamp.paper) : edge.color}
+                  onChange={(color) => commit({ edge: { ...edge, color } }, { coalesce: true })}
+                />
+              </div>
+              <p className="note">
+                {edge.color === "auto"
+                  ? "Auto follows the paper"
+                  : `Outline · ${edge.color.toUpperCase()}`}
+              </p>
+
+              <label className="lab" htmlFor="edgeStrength">
+                Outline strength <span>{edge.strength}%</span>
+              </label>
+              <input
+                id="edgeStrength"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={edge.strength}
+                aria-valuetext={`${edge.strength} percent`}
+                onChange={(event) =>
+                  commit(
+                    { edge: { ...edge, strength: Number(event.target.value) } },
+                    { coalesce: true },
+                  )
+                }
+              />
+              <label className="lab" htmlFor="edgeWidth">
+                Outline width <span>{edge.width}%</span>
+              </label>
+              <input
+                id="edgeWidth"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={edge.width}
+                aria-valuetext={`${edge.width} percent`}
+                onChange={(event) =>
+                  commit(
+                    { edge: { ...edge, width: Number(event.target.value) } },
+                    { coalesce: true },
+                  )
+                }
+              />
+              <button
+                className="btn ghost mini"
+                type="button"
+                disabled={
+                  edge.color === DEFAULT_EDGE.color &&
+                  edge.strength === DEFAULT_EDGE.strength &&
+                  edge.width === DEFAULT_EDGE.width
+                }
+                onClick={() => commit({ edge: { ...DEFAULT_EDGE } })}
+              >
+                Reset outline
+              </button>
+            </div>
+          </>
         )}
       </Group>
 

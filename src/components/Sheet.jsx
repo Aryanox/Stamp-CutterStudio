@@ -31,6 +31,9 @@ const FOCUSABLE = [
 
 const shown = (el) => el.getClientRects().length > 0;
 
+/* a portaled popover (the colour picker) is outside the sheet's DOM on purpose */
+const escapesSheet = (el) => el instanceof Element && !!el.closest("[data-sheet-escape]");
+
 const join = (...parts) => parts.filter(Boolean).join(" ") || undefined;
 
 export function Sheet({ open = false, onOpenChange, children }) {
@@ -96,6 +99,7 @@ export function SheetContent({ className, children, ...props }) {
      */
     const onFocusIn = (event) => {
       if (!node || node.contains(event.target)) return;
+      if (escapesSheet(event.target)) return;
       focusIn();
     };
 
@@ -106,6 +110,8 @@ export function SheetContent({ className, children, ...props }) {
         return;
       }
       if (event.key !== "Tab" || !node) return;
+      /* the picker keeps its own tab order while it is open */
+      if (escapesSheet(document.activeElement)) return;
       const items = stops();
       if (!items.length) {
         event.preventDefault();
@@ -145,6 +151,12 @@ export function SheetContent({ className, children, ...props }) {
       }
     };
   }, [open, setOpen]);
+
+  /* closing the sheet must also dismiss anything portaled out of it */
+  useEffect(() => {
+    if (open) return;
+    document.dispatchEvent(new Event("sheet:close"));
+  }, [open]);
 
   return (
     <>

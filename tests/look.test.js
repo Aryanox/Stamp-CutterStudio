@@ -30,6 +30,7 @@ test("sanitizeLook keeps a look the panel could have produced", () => {
     caption: "",
     frame: { zoom: 2.1, rotate: 4, flipX: true },
     tone: { brightness: 120, contrast: 88, saturation: 160 },
+    edge: { color: "#ffffff", strength: 80, width: 35 },
     label: { ...DEFAULT_STATE.label },
     postmarks: [],
   };
@@ -83,6 +84,7 @@ test("sanitizeLook clamps numbers a look could not have produced", () => {
     cy: 4,
     frame: { zoom: 99, rotate: -300 },
     tone: { brightness: 0, contrast: 400, saturation: -20 },
+    edge: { color: "red", strength: 400, width: -8 },
   });
   assert.equal(look.size, 0.7);
   assert.equal(look.perf, 3);
@@ -96,6 +98,9 @@ test("sanitizeLook clamps numbers a look could not have produced", () => {
   assert.equal(look.tone.brightness, 50);
   assert.equal(look.tone.contrast, 150);
   assert.equal(look.tone.saturation, 0);
+  assert.equal(look.edge.color, "auto");
+  assert.equal(look.edge.strength, 100);
+  assert.equal(look.edge.width, 0);
 
   assert.equal(sanitizeLook({ margin: 0.01 }).margin, 0.02);
 });
@@ -108,6 +113,7 @@ test("sanitizeLook rejects values of the wrong type", () => {
     bg: "weird",
     frame: { flipX: "yes" },
     tone: { brightness: Infinity },
+    edge: { color: "chartreuse", strength: "lots" },
   });
   assert.equal(look.size, DEFAULT_STATE.size);
   assert.equal(look.perf, DEFAULT_STATE.perf);
@@ -115,6 +121,8 @@ test("sanitizeLook rejects values of the wrong type", () => {
   assert.equal(look.bg, "paper");
   assert.equal(look.frame.flipX, false);
   assert.equal(look.tone.brightness, DEFAULT_STATE.tone.brightness);
+  assert.equal(look.edge.color, "auto");
+  assert.equal(look.edge.strength, DEFAULT_STATE.edge.strength);
 });
 
 test("sanitizeLook accepts numeric strings and short hex colours", () => {
@@ -122,6 +130,15 @@ test("sanitizeLook accepts numeric strings and short hex colours", () => {
   assert.equal(look.size, 0.5);
   assert.equal(look.cx, 0.25);
   assert.equal(look.paper, "#fff");
+});
+
+test("sanitizeLook keeps an alpha channel on colours", () => {
+  const look = sanitizeLook({ paper: "#f8f6f180", edge: { color: "#12ab34cd" } });
+  assert.equal(look.paper, "#f8f6f180");
+  assert.equal(look.edge.color, "#12ab34cd");
+
+  const short = sanitizeLook({ paper: "#abc8" });
+  assert.equal(short.paper, "#abc8");
 });
 
 test("sanitizeLook drops keys it does not know", () => {

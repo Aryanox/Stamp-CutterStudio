@@ -12,6 +12,7 @@
  */
 
 import {
+  DEFAULT_EDGE,
   DEFAULT_FRAME,
   DEFAULT_LABEL,
   DEFAULT_STATE,
@@ -22,6 +23,7 @@ import {
   MIN_MARGIN,
   MIN_RATIO,
   POSTMARK_DEFAULTS,
+  clampEdgeAmount,
   clampTeeth,
   clampTeethSize,
 } from "./stamp.js";
@@ -37,10 +39,12 @@ const num = (value, fallback, min, max) => {
   return Number.isFinite(n) ? clamp(n, min, max) : fallback;
 };
 
-/* colour inputs always hand back #rrggbb, but a written link may use the short form */
+/* colour inputs hand back #rrggbb, or #rrggbbaa when opacity is dialled down */
 const color = (value, fallback) => {
   const trimmed = typeof value === "string" ? value.trim() : "";
-  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed) ? trimmed : fallback;
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)
+    ? trimmed
+    : fallback;
 };
 
 const text = (value, fallback) => (typeof value === "string" ? value.slice(0, MAX_TEXT) : fallback);
@@ -67,6 +71,7 @@ export function sanitizeLook(saved) {
   const look = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
   const frame = look.frame && typeof look.frame === "object" ? look.frame : {};
   const tone = look.tone && typeof look.tone === "object" ? look.tone : {};
+  const edge = look.edge && typeof look.edge === "object" ? look.edge : {};
   const label = look.label && typeof look.label === "object" ? look.label : {};
   return {
     layout: LAYOUT_IDS.includes(look.layout) ? look.layout : DEFAULT_STATE.layout,
@@ -91,6 +96,11 @@ export function sanitizeLook(saved) {
       brightness: num(tone.brightness, DEFAULT_TONE.brightness, 50, 150),
       contrast: num(tone.contrast, DEFAULT_TONE.contrast, 50, 150),
       saturation: num(tone.saturation, DEFAULT_TONE.saturation, 0, 200),
+    },
+    edge: {
+      color: edge.color === "auto" ? "auto" : color(edge.color, DEFAULT_EDGE.color),
+      strength: clampEdgeAmount(edge.strength ?? DEFAULT_EDGE.strength),
+      width: clampEdgeAmount(edge.width ?? DEFAULT_EDGE.width),
     },
     label: {
       value: text(label.value, DEFAULT_LABEL.value).slice(0, 12),

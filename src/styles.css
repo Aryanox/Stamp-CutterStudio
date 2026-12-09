@@ -833,20 +833,302 @@ select.text-input option {
   border-color: var(--mute);
 }
 
-.ink-picker::-webkit-color-swatch-wrapper {
+/* the custom colour chip: a colour wheel ring around the current value */
+.color-trigger {
+  position: relative;
   padding: 0;
+  border-color: transparent;
+  background: conic-gradient(
+    from 210deg,
+    #f87171,
+    #fbbf24,
+    #a3e635,
+    #34d399,
+    #38bdf8,
+    #818cf8,
+    #e879f9,
+    #f87171
+  );
 }
 
-.ink-picker::-webkit-color-swatch {
-  border: 0;
+/* the checkerboard reads through a translucent colour */
+.color-trigger::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
   border-radius: 50%;
+  background: repeating-conic-gradient(#d8d4cc 0 25%, #f4f0e8 0 50%) 0 0 / 6px 6px;
 }
 
-.ink-picker::-moz-color-swatch {
-  border: 0;
+.color-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
   border-radius: 50%;
+  background: var(--pick, #000000);
+  opacity: var(--pick-alpha, 1);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
 }
 
+.color-trigger:hover {
+  border-color: transparent;
+}
+
+.color-trigger[aria-expanded="true"] {
+  box-shadow: 0 0 0 2px var(--acc);
+}
+
+/* ------------------------------------------------------------- colour pop -- */
+
+.cp-pop {
+  position: fixed;
+  z-index: 70;
+  width: min(384px, calc(100vw - 20px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: var(--panel-bg);
+  box-shadow:
+    0 22px 48px -20px rgba(0, 0, 0, 0.7),
+    0 2px 8px rgba(0, 0, 0, 0.24);
+  color: var(--ink);
+}
+
+/* a shade narrower on a desktop window, as the reference popover is */
+@media (min-width: 768px) {
+  .cp-pop {
+    width: 336px;
+  }
+}
+
+.cp-area {
+  position: relative;
+  height: 160px;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  background-image:
+    linear-gradient(to top, #000000, transparent), linear-gradient(to right, #ffffff, transparent);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.cp-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cp-sliders {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-hue,
+.cp-alpha {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.cp-hue {
+  background: linear-gradient(
+    to right,
+    #ff0000 0%,
+    #ffff00 16.66%,
+    #00ff00 33.33%,
+    #00ffff 50%,
+    #0000ff 66.66%,
+    #ff00ff 83.33%,
+    #ff0000 100%
+  );
+}
+
+/* transparency over the checkerboard, tinted with the colour being edited */
+.cp-alpha {
+  background-color: var(--raised);
+  background-image:
+    linear-gradient(to right, transparent, var(--cp-stop, #000000)),
+    repeating-conic-gradient(var(--hairline-strong) 0 25%, transparent 0 50%);
+  background-size:
+    auto,
+    8px 8px;
+}
+
+.cp-area:focus-visible,
+.cp-hue:focus-visible,
+.cp-alpha:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 3px;
+}
+
+.cp-thumb {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.cp-thumb--bar {
+  top: 50%;
+}
+
+.cp-tool {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition:
+    color 140ms var(--ease),
+    background 140ms var(--ease);
+}
+
+.cp-tool:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.cp-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.cp-fields {
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.cp-format {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 0 8px 0 10px;
+  color: var(--ink-2);
+}
+
+.cp-format select {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.cp-format svg {
+  pointer-events: none;
+}
+
+.cp-divider {
+  flex: none;
+  width: 1px;
+  background: var(--hairline-strong);
+}
+
+.cp-hex {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-hex:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.cp-alpha-readout {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 24px);
+  justify-content: space-between;
+  gap: 6px 4px;
+}
+
+.cp-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+  transition: transform 150ms var(--ease);
+}
+
+.cp-swatch:hover {
+  transform: scale(1.1);
+}
+
+.cp-swatch svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (max-width: 900px) {
+  .cp-hex {
+    /* 16px keeps iOS from zooming the sheet when the field takes focus */
+    font-size: 16px;
+  }
+}
 .preset-list {
   display: flex;
   flex-wrap: wrap;

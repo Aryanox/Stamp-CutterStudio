@@ -92,6 +92,18 @@ export const clampTeethSize = (value) => {
 /* the radius of a tooth as a fraction of the pitch, at 0–100 teeth size */
 export const toothRadiusFor = (size) => 0.15 + (clampTeethSize(size) / 100) * 0.3;
 
+/*
+ * The glow that traces the perforated edge. "auto" flips between dark and light
+ * with the paper, so it stays visible on white stock and on charcoal, while the
+ * two 0–100 sliders keep the shipped look at 50: strength scales the alpha and
+ * width scales the spread. A strength or width of zero removes it entirely.
+ */
+export const DEFAULT_EDGE = { color: "auto", strength: 50, width: 50 };
+export const clampEdgeAmount = (value) => {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.min(100, Math.max(0, Math.round(amount))) : 50;
+};
+
 export const DEFAULT_STATE = {
   layout: "cut",
   margin: DEFAULT_MARGIN,
@@ -108,6 +120,7 @@ export const DEFAULT_STATE = {
   cy: 0.5,
   frame: { ...DEFAULT_FRAME },
   tone: { ...DEFAULT_TONE },
+  edge: { ...DEFAULT_EDGE },
   label: { ...DEFAULT_LABEL },
   caption: "",
   postmarks: [],
@@ -696,11 +709,15 @@ export function drawPhotoContained(ctx, image, x, y, w, h, state) {
   ctx.restore();
 }
 
-function contrastingInk(color) {
-  const match = /^#?([\da-f]{3}|[\da-f]{6})$/i.exec(color || "");
+export function contrastingInk(color) {
+  const match = /^#?([\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.exec(color || "");
   if (!match) return "#fffdf7";
-  const hex =
-    match[1].length === 3 ? [...match[1]].map((digit) => digit + digit).join("") : match[1];
+  /* translucency does not change which ink reads against the stock */
+  let hex = match[1];
+  if (hex.length === 3 || hex.length === 4) {
+    hex = [...hex.slice(0, 3)].map((digit) => digit + digit).join("");
+  }
+  hex = hex.slice(0, 6);
   const channels = [0, 2, 4].map((index) => {
     const channel = parseInt(hex.slice(index, index + 2), 16) / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
@@ -1013,26 +1030,33 @@ function drawFramedCard(ctx, state, image, { x = 0, y = 0, W, H }) {
    * A soft luminous edge along the whole perforated boundary. Clipped to the
    * card and stroked with the evenodd outline, only the paper side of the line
    * survives, so the glow follows the scallops and the flat runs between them.
-   * Layered widths make the falloff, and the colour flips with the stock so a
-   * white stamp on a white mat and a charcoal stamp on a dark desk both read.
+   * Layered widths make the falloff; the colour comes from the panel, where
+   * "auto" flips between dark and light so white and charcoal stock both read.
    */
-  const glowUnit = Math.max(1, radius * 0.14);
-  const glowLayers = [
-    { width: glowUnit * 5, alpha: 0.05 },
-    { width: glowUnit * 3, alpha: 0.09 },
-    { width: glowUnit * 1.6, alpha: 0.16 },
-    { width: glowUnit * 0.7, alpha: 0.34 },
-  ];
-  ctx.save();
-  ctx.clip(outline, "evenodd");
-  ctx.strokeStyle = contrastingInk(state.paper);
-  for (const layer of glowLayers) {
-    ctx.globalAlpha = layer.alpha;
-    /* half the stroke sits outside the clip, so double it for the visible width */
-    ctx.lineWidth = layer.width * 2;
-    ctx.stroke(outline);
+  const edge = { ...DEFAULT_EDGE, ...(state.edge || {}) };
+  const edgeStrength = clampEdgeAmount(edge.strength) / 50;
+  const edgeWidth = clampEdgeAmount(edge.width) / 50;
+  /* the framed layout owns the outline control; the postcard's mini stays plain */
+  if (state.layout === "framed" && edgeStrength > 0 && edgeWidth > 0) {
+    const ink = edge.color === "auto" ? contrastingInk(state.paper) : edge.color;
+    const glowUnit = Math.max(1, radius * 0.14) * edgeWidth;
+    const glowLayers = [
+      { width: glowUnit * 5, alpha: 0.05 * edgeStrength },
+      { width: glowUnit * 3, alpha: 0.09 * edgeStrength },
+      { width: glowUnit * 1.6, alpha: 0.16 * edgeStrength },
+      { width: glowUnit * 0.7, alpha: 0.34 * edgeStrength },
+    ];
+    ctx.save();
+    ctx.clip(outline, "evenodd");
+    ctx.strokeStyle = ink;
+    for (const layer of glowLayers) {
+      ctx.globalAlpha = Math.min(1, layer.alpha);
+      /* half the stroke sits outside the clip, so double it for the visible width */
+      ctx.lineWidth = layer.width * 2;
+      ctx.stroke(outline);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   /* the bites are real holes, so a clear background shows through them */
   ctx.save();

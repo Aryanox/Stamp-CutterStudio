@@ -24,6 +24,7 @@ export const CHANGE_LABELS = {
   cy: "Position",
   frame: "Framing",
   tone: "Photo tone",
+  edge: "Outline",
   label: "Stamp label",
   caption: "Caption",
   postmarks: "Postmarks",

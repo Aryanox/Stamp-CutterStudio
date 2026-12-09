@@ -16,6 +16,8 @@ export const CHANGE_LABELS = {
   shape: "Stamp aspect",
   size: "Stamp scale",
   perf: "Tooth density",
+  teeth: "Teeth",
+  teethSize: "Teeth size",
   paper: "Paper tint",
   bg: "Background",
   cx: "Position",

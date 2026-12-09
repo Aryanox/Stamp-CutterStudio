@@ -31,17 +31,19 @@ test("cut keeps the saved frame ratio", () => {
   assert.equal(wide.H, 608);
 });
 
-test("framed takes its size from the photo plus an even margin", () => {
+test("framed adds a uniform paper band around the photo", () => {
   const size = framedStampSize({ ...DEFAULT_STATE, margin: 0.1 }, photo);
   assert.deepEqual(
     { W: size.W, H: size.H },
-    { W: 500, H: 375 },
-    "a 4:3 photo at a 10% margin becomes a 4:3 card",
+    { W: 476, H: 376 },
+    "a 4:3 photo at a 10% band becomes a 4:3 card with a band on every side",
   );
   assert.deepEqual(
     { x: size.innerX, y: size.innerY, w: size.innerW, h: size.innerH },
-    { x: 50, y: 37.5, w: 400, h: 300 },
+    { x: 38, y: 38, w: 400, h: 300 },
+    "the picture is untouched and the band is the same on top and side",
   );
+  assert.equal(size.innerX, size.innerY);
 });
 
 test("polaroid adds thin sides, a deep band and shadow padding", () => {
@@ -69,7 +71,7 @@ test("stampCanvasSize dispatches to the active layout", () => {
     W: CANVAS_W,
     H: CANVAS_W,
   });
-  assert.equal(stampCanvasSize({ ...DEFAULT_STATE, layout: "framed", margin: 0.1 }, image).W, 500);
+  assert.equal(stampCanvasSize({ ...DEFAULT_STATE, layout: "framed", margin: 0.1 }, image).W, 476);
   assert.equal(
     stampCanvasSize({ ...DEFAULT_STATE, layout: "polaroid", margin: 0.1 }, image).W,
     514,
@@ -85,12 +87,15 @@ test("a big upload never asks for a card bigger than the layout cap", () => {
     assert.ok(W > 0 && H > 0);
   }
 
-  /* the exact framed cap: 6000 px wide at a 12% margin fits 2400 exactly */
+  /* a 12% band around a 6000x4000 upload still lands inside the cap */
   const capped = framedStampSize({ ...DEFAULT_STATE, margin: 0.12 }, huge);
-  assert.equal(capped.W, MAX_LAYOUT_PX);
-  assert.equal(capped.H, 1600);
-  assert.equal(capped.innerW, 1824);
-  assert.equal(capped.innerH, 1216);
-  assert.equal(capped.innerX, 288);
-  assert.equal(capped.innerY, 192);
+  assert.ok(capped.W <= MAX_LAYOUT_PX && capped.H <= MAX_LAYOUT_PX);
+  assert.deepEqual(
+    { W: capped.W, H: capped.H, band: capped.band },
+    { W: 2395, H: 1736, band: 208 },
+  );
+  assert.equal(capped.innerW, 1979);
+  assert.equal(capped.innerH, 1320);
+  assert.equal(capped.innerX, 208);
+  assert.equal(capped.innerY, 208);
 });

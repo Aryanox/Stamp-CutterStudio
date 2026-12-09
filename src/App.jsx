@@ -17,7 +17,11 @@ import {
   DEFAULT_STATE,
   DEFAULT_TONE,
   MAX_RATIO,
+  MAX_TEETH,
   MIN_RATIO,
+  MIN_TEETH,
+  borderPercentFromMargin,
+  marginFromBorderPercent,
   PRINT_DPI,
   POSTMARK_DEFAULTS,
   clampUnit,
@@ -51,6 +55,7 @@ const PAPERS = [
   { label: "Midnight Violet", value: DEFAULT_PAPER_COLOR },
   { label: "Cream", value: "#efe9dd" },
   { label: "Pure White", value: "#f8f6f1" },
+  { label: "Bright White", value: "#ffffff" },
   { label: "Vintage Kraft", value: "#cdb592" },
   { label: "Charcoal", value: "#222725" },
 ];
@@ -489,6 +494,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
       state.shape,
       state.size,
       state.perf,
+      state.teeth,
+      state.teethSize,
       state.rotation,
       state.paper,
       state.frame.zoom,
@@ -512,6 +519,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
       state.shape,
       state.size,
       state.perf,
+      state.teeth,
+      state.teethSize,
       state.frame.zoom,
       state.frame.rotate,
       state.frame.flipX,
@@ -1811,6 +1820,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
   const activePostmark = stamp.postmarks.find((pm) => pm.id === selectedPostmark) || null;
   const frame = stamp.frame || DEFAULT_FRAME;
   const tone = { ...DEFAULT_TONE, ...(stamp.tone || {}) };
+  /* the framed panel speaks 0–100 for the paper band; margin is the fraction */
+  const borderPercent = borderPercentFromMargin(stamp.margin);
   const toneIsDefault = Object.keys(DEFAULT_TONE).every((key) => tone[key] === DEFAULT_TONE[key]);
   /* resetting the framing keeps the zoom, so only rotate and flip decide if it does anything */
   const framingIsDefault =
@@ -1825,6 +1836,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
     stamp.paper,
     stamp.bg,
     stamp.perf,
+    stamp.teeth,
+    stamp.teethSize,
     stamp.margin,
     stamp.caption,
     stamp.label.show,
@@ -2287,22 +2300,24 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           </>
         )}
 
-        <div className="grp">
-          <label className="lab" htmlFor="perf">
-            Tooth density <span>{stamp.perf}</span>
-          </label>
-          <input
-            id="perf"
-            type="range"
-            min="3"
-            max="14"
-            value={stamp.perf}
-            aria-valuetext={`${stamp.perf} teeth`}
-            onChange={(event) => commit({ perf: Number(event.target.value) }, { coalesce: true })}
-          />
-        </div>
+        {stamp.layout === "cut" && (
+          <div className="grp">
+            <label className="lab" htmlFor="perf">
+              Tooth density <span>{stamp.perf}</span>
+            </label>
+            <input
+              id="perf"
+              type="range"
+              min="3"
+              max="14"
+              value={stamp.perf}
+              aria-valuetext={`${stamp.perf} teeth`}
+              onChange={(event) => commit({ perf: Number(event.target.value) }, { coalesce: true })}
+            />
+          </div>
+        )}
 
-        {(stamp.layout === "framed" || stamp.layout === "polaroid") && (
+        {stamp.layout === "polaroid" && (
           <div className="grp margin-control">
             <label className="lab" htmlFor="margin">
               Margin <span>{Math.round(stamp.margin * 100)}%</span>
@@ -2310,8 +2325,8 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
             <input
               id="margin"
               type="range"
-              min="6"
-              max="20"
+              min="2"
+              max="28"
               value={Math.round(stamp.margin * 100)}
               aria-valuetext={`${Math.round(stamp.margin * 100)} percent`}
               onChange={(event) =>
@@ -2455,7 +2470,15 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                 onClick={() => commit({ paper: paper.value })}
               />
             ))}
+            <input
+              type="color"
+              className="ink-picker"
+              aria-label="Custom paper colour"
+              value={stamp.paper}
+              onChange={(event) => commit({ paper: event.target.value }, { coalesce: true })}
+            />
           </div>
+          <p className="note">Custom paper colour · {stamp.paper.toUpperCase()}</p>
         </div>
 
         <div className="grp">
@@ -2473,6 +2496,59 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
             ))}
           </div>
         </div>
+
+        {stamp.layout === "framed" && (
+          <div className="grp">
+            <label className="lab" htmlFor="teeth">
+              Teeth (long edge) <span>{stamp.teeth}</span>
+            </label>
+            <input
+              id="teeth"
+              type="range"
+              min={MIN_TEETH}
+              max={MAX_TEETH}
+              step="1"
+              value={stamp.teeth}
+              aria-valuetext={`${stamp.teeth} teeth along the long edge`}
+              onChange={(event) =>
+                commit({ teeth: Number(event.target.value) }, { coalesce: true })
+              }
+            />
+            <label className="lab" htmlFor="teethSize">
+              Teeth size <span>{stamp.teethSize}</span>
+            </label>
+            <input
+              id="teethSize"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={stamp.teethSize}
+              aria-valuetext={`${stamp.teethSize} percent`}
+              onChange={(event) =>
+                commit({ teethSize: Number(event.target.value) }, { coalesce: true })
+              }
+            />
+            <label className="lab" htmlFor="border">
+              Border <span>{borderPercent}</span>
+            </label>
+            <input
+              id="border"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={borderPercent}
+              aria-valuetext={`${borderPercent} percent`}
+              onChange={(event) =>
+                commit(
+                  { margin: marginFromBorderPercent(Number(event.target.value)) },
+                  { coalesce: true },
+                )
+              }
+            />
+          </div>
+        )}
       </Group>
 
       <Group
@@ -2953,7 +3029,12 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
 
         <div className={canvasClass("stage", single && "stage--single")}>
           <figure className={canvasClass(single && "stage-stamp--single")}>
-            <div className="canvas-frame">
+            <div
+              className={canvasClass(
+                "canvas-frame",
+                stamp.layout === "framed" && "canvas-frame--paper",
+              )}
+            >
               <canvas
                 ref={stampRef}
                 width={stampCanvasShape.W}

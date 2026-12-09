@@ -243,6 +243,32 @@ figure:focus-within .canvas-frame {
   border-color: var(--hairline-strong);
 }
 
+/* the framed stamp reads like a print, so its preview sits on plain white */
+.canvas-frame--paper {
+  background: #fff;
+  border-color: transparent;
+  box-shadow: none;
+  padding: clamp(16px, 3vw, 28px);
+}
+
+figure:hover .canvas-frame--paper,
+figure:focus-within .canvas-frame--paper {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/*
+ * A white stamp on the white preview mat would otherwise vanish: the canvas is
+ * exactly the card's size, so the shadow baked into the canvas is clipped at the
+ * edge. This view-only shadow follows the canvas alpha silhouette — the scallops
+ * included — so every paper colour keeps a visible edge, and the export is
+ * untouched.
+ */
+.canvas-frame--paper canvas {
+  filter: drop-shadow(0 1px 1px rgba(20, 16, 10, 0.2))
+    drop-shadow(0 10px 18px rgba(20, 16, 10, 0.22));
+}
+
 canvas {
   display: block;
   width: 100% !important;
@@ -520,6 +546,26 @@ input[type="range"]:focus-visible {
   transform: scale(0.94);
 }
 
+/* a bare checkbox row, matching the panel's label weight */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.check input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
 .btn {
   font: inherit;
   font-size: 0.875rem;

@@ -18,6 +18,8 @@ test("sanitizeLook keeps a look the panel could have produced", () => {
     shape: 1.25,
     size: 0.31,
     perf: 9,
+    teeth: 11,
+    teethSize: 62,
     rotation: -12,
     paper: "#cdb592",
     bg: "clear",
@@ -88,14 +90,14 @@ test("sanitizeLook clamps numbers a look could not have produced", () => {
   assert.equal(look.shape, 0.4);
   assert.equal(look.cx, 0);
   assert.equal(look.cy, 1);
-  assert.equal(look.margin, 0.2);
+  assert.equal(look.margin, 0.28);
   assert.equal(look.frame.zoom, 3);
   assert.equal(look.frame.rotate, -15);
   assert.equal(look.tone.brightness, 50);
   assert.equal(look.tone.contrast, 150);
   assert.equal(look.tone.saturation, 0);
 
-  assert.equal(sanitizeLook({ margin: 0.01 }).margin, 0.06);
+  assert.equal(sanitizeLook({ margin: 0.01 }).margin, 0.02);
 });
 
 test("sanitizeLook rejects values of the wrong type", () => {

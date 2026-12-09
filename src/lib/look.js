@@ -22,6 +22,8 @@ import {
   MIN_MARGIN,
   MIN_RATIO,
   POSTMARK_DEFAULTS,
+  clampTeeth,
+  clampTeethSize,
 } from "./stamp.js";
 
 const MAX_POSTMARKS = 12;
@@ -73,6 +75,8 @@ export function sanitizeLook(saved) {
     shape: num(look.shape, DEFAULT_STATE.shape, 0.4, 2.5),
     size: num(look.size, DEFAULT_STATE.size, 0.2, 0.7),
     perf: num(look.perf, DEFAULT_STATE.perf, 3, 14),
+    teeth: clampTeeth(look.teeth ?? DEFAULT_STATE.teeth),
+    teethSize: clampTeethSize(look.teethSize ?? DEFAULT_STATE.teethSize),
     rotation: num(look.rotation, DEFAULT_STATE.rotation, -45, 45),
     paper: color(look.paper, DEFAULT_STATE.paper),
     bg: look.bg === "clear" ? "clear" : "paper",

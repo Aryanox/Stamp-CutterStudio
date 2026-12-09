@@ -24,15 +24,15 @@ const near = (actual, expected, tolerance = 0.001) =>
     `expected ${actual} to be within ${tolerance} of ${expected}`,
   );
 
-test("framed stamp matches the photo ratio with an even proportional margin", () => {
+test("framed stamp keeps the photo intact inside a uniform paper band", () => {
   const size = framedStampSize({ ...DEFAULT_STATE, margin: 0.1 }, { width: 400, height: 300 });
-  assert.equal(size.W, 500);
-  assert.equal(size.H, 375);
-  assert.equal(size.innerX, 50);
-  assert.equal(size.innerY, 37.5);
+  assert.equal(size.W, 476);
+  assert.equal(size.H, 376);
+  assert.equal(size.innerX, 38);
+  assert.equal(size.innerY, 38);
   assert.equal(size.innerW, 400);
   assert.equal(size.innerH, 300);
-  near(size.W / size.H, 400 / 300);
+  near(size.innerW / size.innerH, 400 / 300);
 });
 
 test("perforations keep one pitch around the piece, with a hole on each corner", () => {

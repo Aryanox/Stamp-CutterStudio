@@ -9,9 +9,28 @@ export const CANVAS_H = 1350;
 export const DEFAULT_RATIO = CANVAS_W / CANVAS_H;
 export const MIN_RATIO = 0.4;
 export const MAX_RATIO = 2.6;
-export const MIN_MARGIN = 0.06;
-export const MAX_MARGIN = 0.2;
-export const DEFAULT_MARGIN = 0.12;
+export const MIN_MARGIN = 0.02;
+export const MAX_MARGIN = 0.28;
+export const clampMargin = (value) =>
+  Math.min(MAX_MARGIN, Math.max(MIN_MARGIN, Number.isFinite(value) ? value : DEFAULT_MARGIN));
+
+/*
+ * The reference postage stamp measures its paper band as a share of the photo's
+ * short side: `border` 0–100 grows a band of 0–36% around it. The app stores
+ * that band as a fraction of the whole card, which is the same number after the
+ * photo has been inset, so these two helpers translate between the two.
+ */
+export const BORDER_SHARE = 0.36;
+export const marginFromBorderPercent = (percent) => {
+  const share = (Math.min(100, Math.max(0, Number(percent) || 0)) / 100) * BORDER_SHARE;
+  return clampMargin(share / (1 + 2 * share));
+};
+export const borderPercentFromMargin = (margin) => {
+  const value = clampMargin(margin);
+  const share = value / (1 - 2 * value);
+  return Math.round(Math.min(1, Math.max(0, share / BORDER_SHARE)) * 100);
+};
+export const DEFAULT_MARGIN = marginFromBorderPercent(50);
 
 /*
  * A layout canvas is sized from the photo, so a large upload could ask for a
@@ -24,9 +43,6 @@ export const POSTCARD_W = 1800;
 export const POSTCARD_H = 1200;
 
 export const LAYOUT_IDS = ["cut", "framed", "polaroid", "postcard"];
-
-export const clampMargin = (value) =>
-  Math.min(MAX_MARGIN, Math.max(MIN_MARGIN, Number.isFinite(value) ? value : DEFAULT_MARGIN));
 
 export function frameSize(state) {
   const wanted = Number(state?.ratio);
@@ -50,6 +66,32 @@ export const DEFAULT_LABEL = {
   fontSize: 100,
 };
 
+/*
+ * The framed card's perforation, shaped the way the reference panel offers it:
+ * `teeth` is the count along the card's long edge (the short edge gets the
+ * proportional count that keeps the pitch square), `teethSize` is 0–100 on top
+ * of that pitch, and the paper band around the photo is the border margin.
+ */
+export const DEFAULT_TEETH = 11;
+export const MIN_TEETH = 3;
+export const MAX_TEETH = 40;
+export const clampTeeth = (value) => {
+  const count = Math.round(Number(value));
+  /* 0 is what older looks stored before this control existed, so it means the
+     new default rather than the smallest count */
+  if (!Number.isFinite(count) || count <= 0) return DEFAULT_TEETH;
+  return Math.min(MAX_TEETH, Math.max(MIN_TEETH, count));
+};
+
+export const DEFAULT_TEETH_SIZE = 50;
+export const clampTeethSize = (value) => {
+  const size = Number(value);
+  return Number.isFinite(size) ? Math.min(100, Math.max(0, Math.round(size))) : DEFAULT_TEETH_SIZE;
+};
+
+/* the radius of a tooth as a fraction of the pitch, at 0–100 teeth size */
+export const toothRadiusFor = (size) => 0.15 + (clampTeethSize(size) / 100) * 0.3;
+
 export const DEFAULT_STATE = {
   layout: "cut",
   margin: DEFAULT_MARGIN,
@@ -57,6 +99,8 @@ export const DEFAULT_STATE = {
   shape: 0.75,
   size: 0.42,
   perf: 7,
+  teeth: DEFAULT_TEETH,
+  teethSize: DEFAULT_TEETH_SIZE,
   rotation: 0,
   paper: DEFAULT_PAPER_COLOR,
   bg: "paper",
@@ -76,25 +120,39 @@ export function imageSize(image) {
   return { width: Math.max(1, width), height: Math.max(1, height) };
 }
 
-/* one even margin around the photo, shared by the framed card and its mini copy */
+/*
+ * One uniform paper band around the photo, shared by the framed card and its
+ * mini copy. The band is the same number of pixels on all four sides — never a
+ * proportional inset that fattens the long edge — so the Border control only
+ * grows the paper around the picture.
+ */
 export function framedInsets(state, W, H) {
   const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
-  const innerW = Math.max(1, Math.round(W * (1 - 2 * margin)));
-  const innerH = Math.max(1, Math.round(H * (1 - 2 * margin)));
-  const innerX = (W - innerW) / 2;
-  const innerY = (H - innerH) / 2;
-  return { innerX, innerY, innerW, innerH, marginX: innerX, marginY: innerY };
+  const band = Math.max(1, Math.round(Math.min(W, H) * margin));
+  const innerW = Math.max(1, W - band * 2);
+  const innerH = Math.max(1, H - band * 2);
+  return { innerX: band, innerY: band, innerW, innerH, marginX: band, marginY: band, band };
 }
 
-/* the photo takes the whole card, inset by an even margin on all four sides */
+/*
+ * The photo keeps its own size and the card grows around it: the band is added
+ * outside the picture, so moving Border never shrinks or crops the image. Only
+ * the memory cap can scale the whole card (photo included) on huge uploads.
+ */
 export function framedStampSize(state, image) {
   const { width: imageWidth, height: imageHeight } = imageSize(image);
   const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
-  const inset = 1 / (1 - 2 * margin);
-  const scale = Math.min(inset, MAX_LAYOUT_PX / Math.max(imageWidth, imageHeight));
-  const W = Math.max(1, Math.round(imageWidth * scale));
-  const H = Math.max(1, Math.round(imageHeight * scale));
-  return { W, H, ...framedInsets(state, W, H) };
+  const bandUnit = (margin * Math.min(imageWidth, imageHeight)) / (1 - 2 * margin);
+  const maxCard = Math.max(imageWidth, imageHeight) + bandUnit * 2;
+  /* a couple of pixels of headroom for the rounded pieces below */
+  const scale = Math.min(1, (MAX_LAYOUT_PX - 4) / maxCard);
+
+  const innerW = Math.max(1, Math.round(imageWidth * scale));
+  const innerH = Math.max(1, Math.round(imageHeight * scale));
+  const band = Math.max(1, Math.round(bandUnit * scale));
+  const W = innerW + band * 2;
+  const H = innerH + band * 2;
+  return { W, H, band, innerX: band, innerY: band, innerW, innerH, marginX: band, marginY: band };
 }
 
 /*
@@ -109,7 +167,9 @@ export function polaroidStampSize(state, image) {
   const cardW = imageWidth + side * 2;
   const cardH = imageHeight + side + band;
   const pad = Math.max(2, Math.round(cardW * 0.035));
-  const fit = Math.min(1, MAX_LAYOUT_PX / Math.max(cardW + pad * 2, cardH + pad * 2));
+  /* a few pixels of headroom: each piece is rounded separately, and the sum
+     must still land inside the cap rather than a pixel past it */
+  const fit = Math.min(1, (MAX_LAYOUT_PX - 4) / Math.max(cardW + pad * 2, cardH + pad * 2));
   const px = (value) => Math.max(1, Math.round(value * fit));
 
   const innerW = px(imageWidth);
@@ -211,10 +271,15 @@ export function drawPaper(ctx, color, x, y, w, h) {
 }
 
 /* one place where a layout's drop shadow is described */
-export function drawShadow(ctx, { color = "rgba(0, 0, 0, 0.35)", blur = 12, offsetY = 0 }, draw) {
+export function drawShadow(
+  ctx,
+  { color = "rgba(0, 0, 0, 0.35)", blur = 12, offsetX = 0, offsetY = 0 },
+  draw,
+) {
   ctx.save();
   ctx.shadowColor = color;
   ctx.shadowBlur = blur;
+  ctx.shadowOffsetX = offsetX;
   ctx.shadowOffsetY = offsetY;
   draw();
   ctx.restore();
@@ -862,27 +927,34 @@ function paintCutStamp(ctx, state, image, { align = false } = {}) {
 }
 
 /*
- * The semicircular bites along all four edges, counted from the tooth density.
- * One path carries the card and the notches so a single evenodd clip leaves the
- * bites transparent.
+ * The perforation of the reference postage-stamp effect: `teeth` bites along the
+ * long edge, spaced one pitch apart with the corners left solid, and each bite a
+ * half-moon punched slightly inside the edge rather than a full hole centred on
+ * it. One path carries the card and the notches so a single evenodd clip leaves
+ * the bites transparent.
  */
 export function cutNotches(state, W, H) {
-  const radius = Math.max(2, ((state.perf ?? DEFAULT_STATE.perf) * W) / 680);
-  const positions = (length) => {
-    const pitch = radius * 3;
-    const count = Math.max(1, Math.floor(Math.max(0, length - 4 * radius) / pitch) + 1);
-    const span = Math.max(0, length - 4 * radius);
-    return Array.from({ length: count }, (_, index) =>
-      count === 1 ? length / 2 : 2 * radius + (span * index) / (count - 1),
-    );
-  };
+  const teeth = clampTeeth(state.teeth ?? DEFAULT_TEETH);
+  const long = Math.max(W, H);
+  const short = Math.min(W, H);
+  const pitch = long / (teeth + 1);
+  const shortCount = Math.max(1, Math.round(short / pitch) - 1);
+  const radius = Math.max(2, pitch * toothRadiusFor(state.teethSize));
+  const inset = radius * 0.4;
+
+  /* evenly spread with a half pitch gap at either corner, never a notch on it */
+  const spread = (length, count) =>
+    Array.from({ length: count }, (_, index) => (length / (count + 1)) * (index + 1));
+
+  const across = W >= H ? teeth : shortCount;
+  const down = W >= H ? shortCount : teeth;
   const notches = [];
 
-  for (const x of positions(W)) {
-    notches.push({ x, y: 0, side: "top" }, { x, y: H, side: "bottom" });
+  for (const x of spread(W, across)) {
+    notches.push({ x, y: inset, side: "top" }, { x, y: H - inset, side: "bottom" });
   }
-  for (const y of positions(H)) {
-    notches.push({ x: 0, y, side: "left" }, { x: W, y, side: "right" });
+  for (const y of spread(H, down)) {
+    notches.push({ x: inset, y, side: "left" }, { x: W - inset, y, side: "right" });
   }
 
   const path = new Path2D();
@@ -902,20 +974,23 @@ export function cutNotches(state, W, H) {
 function drawFramedCard(ctx, state, image, { x = 0, y = 0, W, H }) {
   const { innerX, innerY, innerW, innerH } = framedInsets(state, W, H);
   const { radius, notches, path: outline } = cutNotches(state, W, H);
+  /* the reference effect measures its shadow against a 515 px stamp */
+  const k = Math.min(W, H) / 515;
 
   ctx.save();
   ctx.translate(x, y);
 
-  /* the soft drop shadow the card throws */
+  /* the soft drop shadow the card throws, offset the way the reference does */
   drawShadow(
     ctx,
     {
-      color: "rgba(0, 0, 0, 0.28)",
-      blur: Math.max(4, W * 0.018),
-      offsetY: Math.max(2, W * 0.008),
+      color: "rgba(0, 0, 0, 0.45)",
+      blur: Math.max(4, 10 * k),
+      offsetX: Math.max(1, 3 * k),
+      offsetY: Math.max(1, 3 * k),
     },
     () => {
-      ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+      ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
       ctx.fill(outline, "evenodd");
     },
   );
@@ -923,6 +998,27 @@ function drawFramedCard(ctx, state, image, { x = 0, y = 0, W, H }) {
   ctx.save();
   ctx.clip(outline, "evenodd");
   drawPaper(ctx, state.paper, 0, 0, W, H);
+  ctx.restore();
+
+  /*
+   * A hairline rim on the paper side of every bite. A white stamp on a white
+   * surface is otherwise featureless — the holes show the same white through
+   * them — so this edge is what makes the perforations read. It is clipped to
+   * the card and drawn just outside each hole, so the punch below leaves it
+   * intact, and it follows the paper's own contrast (dark on light stock, light
+   * on dark stock).
+   */
+  const rimWidth = Math.max(1, radius * 0.12);
+  ctx.save();
+  ctx.clip(outline, "evenodd");
+  ctx.globalAlpha = 0.24;
+  ctx.strokeStyle = contrastingInk(state.paper);
+  ctx.lineWidth = rimWidth;
+  for (const notch of notches) {
+    ctx.beginPath();
+    ctx.arc(notch.x, notch.y, radius + rimWidth / 2, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.restore();
 
   /* the bites are real holes, so a clear background shows through them */
@@ -933,32 +1029,6 @@ function drawFramedCard(ctx, state, image, { x = 0, y = 0, W, H }) {
     ctx.arc(notch.x, notch.y, radius, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.restore();
-
-  /* a faint inner shadow seats each notch and the card edge into the paper */
-  ctx.save();
-  ctx.clip(outline, "evenodd");
-  ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
-  ctx.shadowColor = "rgba(0, 0, 0, 0.16)";
-  ctx.shadowBlur = Math.max(2, radius * 0.2);
-  ctx.lineWidth = Math.max(1.5, radius * 0.12);
-  for (const notch of notches) {
-    const arc = {
-      top: [0, Math.PI],
-      right: [Math.PI / 2, (Math.PI * 3) / 2],
-      bottom: [Math.PI, Math.PI * 2],
-      left: [-Math.PI / 2, Math.PI / 2],
-    }[notch.side];
-    ctx.beginPath();
-    ctx.arc(notch.x, notch.y, radius + ctx.lineWidth, arc[0], arc[1]);
-    ctx.stroke();
-  }
-
-  const edge = Math.max(1, W * 0.002);
-  ctx.shadowBlur = Math.max(2, W * 0.008);
-  ctx.lineWidth = edge;
-  ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
-  ctx.strokeRect(edge / 2, edge / 2, W - edge, H - edge);
   ctx.restore();
 
   ctx.save();
@@ -1069,13 +1139,23 @@ function paintPostcardStamp(ctx, state, image) {
   /* the same photo as a mini framed stamp, tucked into the top-right corner */
   const { width: imageW, height: imageH } = imageSize(image);
   const aspect = Math.max(0.5, Math.min(2, imageW / imageH));
-  let miniW = Math.round(W * 0.155);
-  let miniH = Math.round(miniW / aspect);
+  const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
+  const bandFor = (w, h) => Math.max(1, Math.round((margin * Math.min(w, h)) / (1 - 2 * margin)));
   const maxMiniH = Math.round(H * 0.33);
-  if (miniH > maxMiniH) {
-    miniH = maxMiniH;
-    miniW = Math.round(miniH * aspect);
+
+  /* size the picture first, then grow the card by the band, so the band stays
+     even and the photo is never letterboxed inside it */
+  let miniPhotoW = Math.max(1, Math.round(W * 0.155 * (1 - 2 * margin)));
+  let miniPhotoH = Math.max(1, Math.round(miniPhotoW / aspect));
+  let miniBand = bandFor(miniPhotoW, miniPhotoH);
+  if (miniPhotoH + miniBand * 2 > maxMiniH) {
+    const fit = Math.max(0.1, (maxMiniH - miniBand * 2) / miniPhotoH);
+    miniPhotoW = Math.max(1, Math.round(miniPhotoW * fit));
+    miniPhotoH = Math.max(1, Math.round(miniPhotoH * fit));
+    miniBand = bandFor(miniPhotoW, miniPhotoH);
   }
+  const miniW = miniPhotoW + miniBand * 2;
+  const miniH = miniPhotoH + miniBand * 2;
   const miniX = W - pad - miniW;
   const miniY = pad;
   drawFramedCard(ctx, state, image, { x: miniX, y: miniY, W: miniW, H: miniH });

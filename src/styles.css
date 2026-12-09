@@ -21,7 +21,7 @@
   --bg-surface: #161513;
   --panel-bg: #1c1a18;
   --raised: #262421;
-  --track: rgba(239, 233, 222, 0.16);
+  --track: rgba(239, 233, 222, 0.3);
   --hairline: rgba(239, 233, 222, 0.08);
   --hairline-strong: rgba(239, 233, 222, 0.16);
   --ink: #efe9de;
@@ -198,6 +198,11 @@ header::after {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* phones show one cut preview at a time; this switch is hidden on desktop */
+.stage-switch {
+  display: none;
+}
+
 .stage-stamp--single {
   width: min(100%, 42rem);
   justify-self: center;
@@ -208,6 +213,30 @@ header::after {
   max-width: 100% !important;
   max-height: 76vh !important;
   max-height: 76svh !important;
+}
+
+.stamp-fit {
+  display: flex;
+  justify-content: center;
+}
+
+/*
+ * The framed card is sized for the widest border, then the canvas is a
+ * percentage of that viewport, so Border only moves the paper — the photo keeps
+ * the same on-screen size instead of being rescaled with the card.
+ */
+.stage-stamp--single .stamp-fit--framed {
+  display: flex;
+  justify-content: center;
+  width: min(100%, calc(70vh * var(--fit-aspect, 1)));
+  margin: 0 auto;
+}
+
+.stage-stamp--single .stamp-fit--framed canvas {
+  width: calc(var(--stamp-scale, 1) * 100%) !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
 }
 
 figure {
@@ -318,6 +347,11 @@ canvas.chk {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* upload is the start of the flow, so it gets a full-width, unmissable button */
+.upload-photo {
+  width: 100%;
 }
 
 /* keep a slider closer to the label it belongs to than to the next control */
@@ -469,33 +503,33 @@ input[type="range"] {
 }
 
 input[type="range"]::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--track);
 }
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   margin-top: -5px;
-  border: 2px solid var(--panel-bg);
+  border: 3px solid var(--panel-bg);
   border-radius: 50%;
   background: var(--acc);
   cursor: pointer;
 }
 
 input[type="range"]::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--track);
 }
 
 input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--panel-bg);
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--panel-bg);
   border-radius: 50%;
   background: var(--acc);
   cursor: pointer;
@@ -961,6 +995,14 @@ select.text-input option {
   gap: 8px;
 }
 
+/* the primary action is always reachable, no need to open the Output group */
+.head-download {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 0.8125rem;
+  gap: 6px;
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1181,6 +1223,11 @@ select.text-input option {
     padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   }
 
+  /* the fixed dock carries the download action on phones */
+  .head-download {
+    display: none;
+  }
+
   /* the control panel becomes a bottom sheet instead of a column below the previews */
   .panel {
     position: fixed;
@@ -1358,6 +1405,50 @@ select.text-input option {
   }
 }
 
+@media (max-width: 760px) {
+  /* one preview at a time on a phone: the two stacked canvases were ~1.5 screens */
+  .stage {
+    grid-template-columns: 1fr;
+  }
+
+  .stage-switch {
+    display: flex;
+    grid-column: 1 / -1;
+    gap: 2px;
+    padding: 2px;
+    background: var(--raised);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-control);
+  }
+
+  .stage-switch button {
+    flex: 1;
+    min-height: 40px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: calc(var(--r-control) - 2px);
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .stage-switch button[aria-pressed="true"] {
+    background: var(--acc);
+    color: var(--acc-ink);
+  }
+
+  .stage[data-cut-view="stamp"] .stage-photo {
+    display: none;
+  }
+
+  .stage[data-cut-view="hole"] > figure:first-of-type {
+    display: none;
+  }
+}
+
 @media (max-width: 580px) {
   .stage {
     grid-template-columns: 1fr;
@@ -1419,7 +1510,7 @@ select.text-input option {
   --bg-surface: #f7f3ea;
   --panel-bg: #fdfbf7;
   --raised: #efe9df;
-  --track: rgba(31, 27, 22, 0.16);
+  --track: rgba(31, 27, 22, 0.26);
   --hairline: rgba(31, 27, 22, 0.1);
   --hairline-strong: rgba(31, 27, 22, 0.2);
   --ink: #1f1b16;

@@ -368,9 +368,12 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
   const [redoCount, setRedoCount] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetPreparing, setSheetPreparing] = useState(false);
+  /* on phones the cut layout shows one preview at a time: the stamp or the hole */
+  const [cutView, setCutView] = useState("stamp");
   const [theme, setTheme] = useState(() => loadTheme());
   const [openGroups, setOpenGroups] = useState({
     photo: true,
+    tone: true,
     postmark: true,
     label: true,
     stamp: false,
@@ -1387,6 +1390,23 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
 
   const frameShape = frameSize(stamp);
   const stampCanvasShape = stampCanvasSize(stamp, image.el);
+  /*
+   * The framed preview keeps the photo at a fixed on-screen size while the
+   * paper band grows. The viewport is sized for the widest border, then the
+   * canvas is scaled down for narrower ones — otherwise the old fit-to-height
+   * rule made Border look like a photo-size control.
+   */
+  const framedFit =
+    stamp.layout === "framed"
+      ? (() => {
+          const { innerW, innerH, W } = stampCanvasShape;
+          const maxMargin = marginFromBorderPercent(100);
+          const maxBand = (maxMargin * Math.min(innerW, innerH)) / (1 - 2 * maxMargin);
+          const refW = innerW + maxBand * 2;
+          const refH = innerH + maxBand * 2;
+          return { scale: W / refW, aspect: refW / refH };
+        })()
+      : null;
   const exportStampShape = stampCanvasSize(stamp, {
     width: image.sourceWidth || image.el?.naturalWidth || image.el?.width,
     height: image.sourceHeight || image.el?.naturalHeight || image.el?.height,
@@ -1866,6 +1886,38 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
         </SheetClose>
       </SheetHeader>
 
+      {/* the photo comes first: uploading is the start of every session, so it
+          sits above the layout presets instead of inside the Photo accordion */}
+      <div className="grp upload-first">
+        <input
+          ref={fileRef}
+          id="file"
+          type="file"
+          accept="image/*"
+          hidden
+          aria-label="Upload photo"
+          onChange={onFileChange}
+        />
+        <button className="btn upload-photo" type="button" onClick={() => fileRef.current?.click()}>
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          Upload photo
+        </button>
+        <p className="note">{image.name}</p>
+      </div>
+
       <div className="grp layout-control">
         <span className="lab">Layout</span>
         <div className="layout-grid" role="group" aria-label="Stamp layout">
@@ -1885,35 +1937,12 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
         </div>
       </div>
 
-      <Group id="photo" title="Photo" open={openGroups.photo} onToggle={() => toggleGroup("photo")}>
-        <input
-          ref={fileRef}
-          id="file"
-          type="file"
-          accept="image/*"
-          hidden
-          aria-label="Upload photo"
-          onChange={onFileChange}
-        />
-        <button className="btn" type="button" onClick={() => fileRef.current?.click()}>
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="17 8 12 3 7 8" />
-            <line x1="12" y1="3" x2="12" y2="15" />
-          </svg>
-          Upload photo
-        </button>
-        <p className="note">{image.name}</p>
-
+      <Group
+        id="photo"
+        title="Framing"
+        open={openGroups.photo}
+        onToggle={() => toggleGroup("photo")}
+      >
         {stamp.layout === "cut" && (
           <>
             {/* the frame follows the photo: an upload picks its shape automatically */}
@@ -1946,6 +1975,79 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           </>
         )}
 
+        <div className="grp">
+          <span className="lab">Photo framing</span>
+          <label className="lab" htmlFor="zoom">
+            Zoom <span>{Math.round(frame.zoom * 100)}%</span>
+          </label>
+          <input
+            id="zoom"
+            type="range"
+            min="100"
+            max="300"
+            value={Math.round(frame.zoom * 100)}
+            aria-valuetext={`${Math.round(frame.zoom * 100)} percent`}
+            onChange={(event) =>
+              commit(
+                (prev) => ({
+                  ...prev,
+                  frame: { ...prev.frame, zoom: Number(event.target.value) / 100 },
+                }),
+                { coalesce: true },
+              )
+            }
+          />
+
+          <label className="lab" htmlFor="straighten">
+            Straighten <span>{frame.rotate}°</span>
+          </label>
+          <input
+            id="straighten"
+            type="range"
+            min="-15"
+            max="15"
+            value={frame.rotate}
+            aria-valuetext={`${frame.rotate} degrees`}
+            onChange={(event) =>
+              commit(
+                (prev) => ({
+                  ...prev,
+                  frame: { ...prev.frame, rotate: Number(event.target.value) },
+                }),
+                { coalesce: true },
+              )
+            }
+          />
+
+          <div className="row">
+            <button
+              className="btn ghost mini"
+              type="button"
+              aria-pressed={frame.flipX}
+              onClick={() =>
+                commit((prev) => ({
+                  ...prev,
+                  frame: { ...prev.frame, flipX: !prev.frame.flipX },
+                }))
+              }
+            >
+              Flip horizontal
+            </button>
+            <button
+              className="btn ghost mini"
+              type="button"
+              disabled={framingIsDefault}
+              onClick={() =>
+                commit((prev) => ({ ...prev, frame: { ...DEFAULT_FRAME, zoom: prev.frame.zoom } }))
+              }
+            >
+              Reset framing
+            </button>
+          </div>
+        </div>
+      </Group>
+
+      <Group id="tone" title="Tone" open={openGroups.tone} onToggle={() => toggleGroup("tone")}>
         <div className="grp">
           <label className="lab" htmlFor="toneBright">
             Brightness <span>{tone.brightness}%</span>
@@ -2385,77 +2487,6 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
             />
           </div>
         )}
-
-        <div className="grp">
-          <span className="lab">Photo framing</span>
-          <label className="lab" htmlFor="zoom">
-            Zoom <span>{Math.round(frame.zoom * 100)}%</span>
-          </label>
-          <input
-            id="zoom"
-            type="range"
-            min="100"
-            max="300"
-            value={Math.round(frame.zoom * 100)}
-            aria-valuetext={`${Math.round(frame.zoom * 100)} percent`}
-            onChange={(event) =>
-              commit(
-                (prev) => ({
-                  ...prev,
-                  frame: { ...prev.frame, zoom: Number(event.target.value) / 100 },
-                }),
-                { coalesce: true },
-              )
-            }
-          />
-
-          <label className="lab" htmlFor="straighten">
-            Straighten <span>{frame.rotate}°</span>
-          </label>
-          <input
-            id="straighten"
-            type="range"
-            min="-15"
-            max="15"
-            value={frame.rotate}
-            aria-valuetext={`${frame.rotate} degrees`}
-            onChange={(event) =>
-              commit(
-                (prev) => ({
-                  ...prev,
-                  frame: { ...prev.frame, rotate: Number(event.target.value) },
-                }),
-                { coalesce: true },
-              )
-            }
-          />
-
-          <div className="row">
-            <button
-              className="btn ghost mini"
-              type="button"
-              aria-pressed={frame.flipX}
-              onClick={() =>
-                commit((prev) => ({
-                  ...prev,
-                  frame: { ...prev.frame, flipX: !prev.frame.flipX },
-                }))
-              }
-            >
-              Flip horizontal
-            </button>
-            <button
-              className="btn ghost mini"
-              type="button"
-              disabled={framingIsDefault}
-              onClick={() =>
-                commit((prev) => ({ ...prev, frame: { ...DEFAULT_FRAME, zoom: prev.frame.zoom } }))
-              }
-            >
-              Reset framing
-            </button>
-          </div>
-        </div>
 
         <div className="grp">
           <span className="lab">Paper stock</span>
@@ -2951,6 +2982,29 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           <div className="head-actions">
             <button
               type="button"
+              className="btn head-download"
+              onClick={downloadStamp}
+              title="Download the stamp as a PNG"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Download
+            </button>
+            <button
+              type="button"
               className="icon-btn"
               aria-label="Undo"
               title="Undo (Ctrl+Z)"
@@ -3027,7 +3081,28 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
           </div>
         </header>
 
-        <div className={canvasClass("stage", single && "stage--single")}>
+        <div
+          className={canvasClass("stage", single && "stage--single")}
+          data-cut-view={stamp.layout === "cut" ? cutView : undefined}
+        >
+          {stamp.layout === "cut" && (
+            <div className="stage-switch" role="group" aria-label="Preview">
+              <button
+                type="button"
+                aria-pressed={cutView === "stamp"}
+                onClick={() => setCutView("stamp")}
+              >
+                Stamp
+              </button>
+              <button
+                type="button"
+                aria-pressed={cutView === "hole"}
+                onClick={() => setCutView("hole")}
+              >
+                Hole
+              </button>
+            </div>
+          )}
           <figure className={canvasClass(single && "stage-stamp--single")}>
             <div
               className={canvasClass(
@@ -3035,23 +3110,32 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
                 stamp.layout === "framed" && "canvas-frame--paper",
               )}
             >
-              <canvas
-                ref={stampRef}
-                width={stampCanvasShape.W}
-                height={stampCanvasShape.H}
-                tabIndex={0}
-                aria-label={
-                  single
-                    ? `${PREVIEW_LABELS[stamp.layout]} preview. Drag a postmark to move it or use the arrow keys.`
-                    : "Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
+              <div
+                className={canvasClass("stamp-fit", framedFit && "stamp-fit--framed")}
+                style={
+                  framedFit
+                    ? { "--fit-aspect": framedFit.aspect, "--stamp-scale": framedFit.scale }
+                    : undefined
                 }
-                className={canvasClass(stamp.bg === "clear" && "chk")}
-                onPointerDown={onStampPointerDown}
-                onPointerMove={onStampPointerMove}
-                onPointerUp={endPointer}
-                onPointerCancel={endPointer}
-                onKeyDown={nudgePostmark}
-              />
+              >
+                <canvas
+                  ref={stampRef}
+                  width={stampCanvasShape.W}
+                  height={stampCanvasShape.H}
+                  tabIndex={0}
+                  aria-label={
+                    single
+                      ? `${PREVIEW_LABELS[stamp.layout]} preview. Drag a postmark to move it or use the arrow keys.`
+                      : "Stamp preview. Select a postmark in the panel, then drag it here or use the arrow keys to move it."
+                  }
+                  className={canvasClass(stamp.bg === "clear" && "chk")}
+                  onPointerDown={onStampPointerDown}
+                  onPointerMove={onStampPointerMove}
+                  onPointerUp={endPointer}
+                  onPointerCancel={endPointer}
+                  onKeyDown={nudgePostmark}
+                />
+              </div>
             </div>
             <figcaption>{PREVIEW_LABELS[stamp.layout]}</figcaption>
           </figure>
@@ -3089,7 +3173,7 @@ export default function App({ onOpenShortcuts, shortcutsOpen }) {
               + Mark
             </button>
             <button type="button" className="primary" onClick={downloadStamp}>
-              Stamp
+              Download
             </button>
             <SheetTrigger>Controls</SheetTrigger>
           </div>

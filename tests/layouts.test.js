@@ -87,15 +87,26 @@ test("a big upload never asks for a card bigger than the layout cap", () => {
     assert.ok(W > 0 && H > 0);
   }
 
-  /* a 12% band around a 6000x4000 upload still lands inside the cap */
+  /*
+   * The cap is sized for the widest border, so that sliding Border grows the
+   * paper without rescaling the photo. A 12% band therefore lands smaller than
+   * the bare cap — the headroom is what keeps the picture still.
+   */
   const capped = framedStampSize({ ...DEFAULT_STATE, margin: 0.12 }, huge);
   assert.ok(capped.W <= MAX_LAYOUT_PX && capped.H <= MAX_LAYOUT_PX);
   assert.deepEqual(
     { W: capped.W, H: capped.H, band: capped.band },
-    { W: 2395, H: 1736, band: 208 },
+    { W: 1959, H: 1419, band: 170 },
   );
-  assert.equal(capped.innerW, 1979);
-  assert.equal(capped.innerH, 1320);
-  assert.equal(capped.innerX, 208);
-  assert.equal(capped.innerY, 208);
+  assert.equal(capped.innerW, 1619);
+  assert.equal(capped.innerH, 1079);
+  assert.equal(capped.innerX, 170);
+  assert.equal(capped.innerY, 170);
+
+  /* and the photo itself does not change size as Border moves */
+  const narrow = framedStampSize({ ...DEFAULT_STATE, margin: 0.03 }, huge);
+  const wide = framedStampSize({ ...DEFAULT_STATE, margin: 0.2 }, huge);
+  assert.equal(narrow.innerW, wide.innerW);
+  assert.equal(narrow.innerH, wide.innerH);
+  assert.ok(wide.W > narrow.W);
 });

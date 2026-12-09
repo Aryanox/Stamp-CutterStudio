@@ -142,8 +142,17 @@ export function framedInsets(state, W, H) {
 export function framedStampSize(state, image) {
   const { width: imageWidth, height: imageHeight } = imageSize(image);
   const margin = clampMargin(state.margin ?? DEFAULT_MARGIN);
-  const bandUnit = (margin * Math.min(imageWidth, imageHeight)) / (1 - 2 * margin);
-  const maxCard = Math.max(imageWidth, imageHeight) + bandUnit * 2;
+  const short = Math.min(imageWidth, imageHeight);
+  const bandUnit = (margin * short) / (1 - 2 * margin);
+  /*
+   * Size the memory cap for the widest border the slider can reach, not the
+   * current one. If the cap followed the live margin, increasing Border would
+   * quietly rescale the photo; pinning it to the worst case keeps the picture
+   * the same size while the paper band grows.
+   */
+  const capMargin = Math.max(margin, marginFromBorderPercent(100));
+  const capBand = (capMargin * short) / (1 - 2 * capMargin);
+  const maxCard = Math.max(imageWidth, imageHeight) + capBand * 2;
   /* a couple of pixels of headroom for the rounded pieces below */
   const scale = Math.min(1, (MAX_LAYOUT_PX - 4) / maxCard);
 
@@ -1001,23 +1010,27 @@ function drawFramedCard(ctx, state, image, { x = 0, y = 0, W, H }) {
   ctx.restore();
 
   /*
-   * A hairline rim on the paper side of every bite. A white stamp on a white
-   * surface is otherwise featureless — the holes show the same white through
-   * them — so this edge is what makes the perforations read. It is clipped to
-   * the card and drawn just outside each hole, so the punch below leaves it
-   * intact, and it follows the paper's own contrast (dark on light stock, light
-   * on dark stock).
+   * A soft luminous edge along the whole perforated boundary. Clipped to the
+   * card and stroked with the evenodd outline, only the paper side of the line
+   * survives, so the glow follows the scallops and the flat runs between them.
+   * Layered widths make the falloff, and the colour flips with the stock so a
+   * white stamp on a white mat and a charcoal stamp on a dark desk both read.
    */
-  const rimWidth = Math.max(1, radius * 0.12);
+  const glowUnit = Math.max(1, radius * 0.14);
+  const glowLayers = [
+    { width: glowUnit * 5, alpha: 0.05 },
+    { width: glowUnit * 3, alpha: 0.09 },
+    { width: glowUnit * 1.6, alpha: 0.16 },
+    { width: glowUnit * 0.7, alpha: 0.34 },
+  ];
   ctx.save();
   ctx.clip(outline, "evenodd");
-  ctx.globalAlpha = 0.24;
   ctx.strokeStyle = contrastingInk(state.paper);
-  ctx.lineWidth = rimWidth;
-  for (const notch of notches) {
-    ctx.beginPath();
-    ctx.arc(notch.x, notch.y, radius + rimWidth / 2, 0, Math.PI * 2);
-    ctx.stroke();
+  for (const layer of glowLayers) {
+    ctx.globalAlpha = layer.alpha;
+    /* half the stroke sits outside the clip, so double it for the visible width */
+    ctx.lineWidth = layer.width * 2;
+    ctx.stroke(outline);
   }
   ctx.restore();
 

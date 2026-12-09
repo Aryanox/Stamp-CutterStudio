@@ -392,6 +392,16 @@ export default function ColorPicker({ id, label, value, onChange, presets = DEFA
       const margin = 8;
       const gap = 8;
 
+      /* a sheet that is still sliding in can measure zero; centre instead of
+         stacking the popover in the corner */
+      if (anchor.width < 1 && anchor.height < 1) {
+        setPos({
+          left: Math.max(margin, (window.innerWidth - width) / 2),
+          top: Math.max(margin, (window.innerHeight - height) / 2),
+        });
+        return;
+      }
+
       let left = anchor.right - width;
       left = clamp(left, margin, Math.max(margin, window.innerWidth - width - margin));
 
@@ -621,12 +631,7 @@ export default function ColorPicker({ id, label, value, onChange, presets = DEFA
             style={{ "--cp-stop": hueStop }}
             onPointerDown={(event) => {
               event.preventDefault();
-              beginDrag(
-                event.currentTarget,
-                event,
-                (x) => emitHsv(hsv, clamp(x, 0, 1)),
-                flush,
-              );
+              beginDrag(event.currentTarget, event, (x) => emitHsv(hsv, clamp(x, 0, 1)), flush);
             }}
             onKeyDown={onAlphaKeyDown}
           >
